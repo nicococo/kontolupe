@@ -10,6 +10,7 @@ import csv
 import hashlib
 import io
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -268,17 +269,22 @@ def with_keys(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_directory(directory: Path) -> tuple[pd.DataFrame, list[Balance], list[str]]:
-    """Load every CSV in a directory, de-duplicating rows shared by overlapping exports.
+    """Load every CSV in a directory, de-duplicating rows shared by overlapping exports."""
+    return load_files((path.name, path) for path in sorted(Path(directory).glob("*.csv")))
+
+
+def load_files(files: Iterable[tuple[str, Path | bytes]]) -> tuple[pd.DataFrame, list[Balance], list[str]]:
+    """Load exports given as (name, file or contents), de-duplicating rows shared by overlapping exports.
 
     Identical rows can be genuine (two equal purchases on one day), so a row is kept
     as many times as it occurs in the file that contains it most often.
     """
     frames, balances, problems = [], [], []
-    for path in sorted(Path(directory).glob("*.csv")):
+    for name, source in files:
         try:
-            statement = read_statement(path)
+            statement = read_statement(source, name)
         except Exception as exc:  # one bad file shouldn't hide the rest
-            problems.append(str(exc) if str(exc).startswith(path.name) else f"{path.name}: {exc}")
+            problems.append(str(exc) if str(exc).startswith(name) else f"{name}: {exc}")
             continue
         frames.append(with_keys(statement.frame))
         if statement.balance:

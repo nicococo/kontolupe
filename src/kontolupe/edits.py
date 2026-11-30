@@ -1,4 +1,4 @@
-"""Your own changes on top of rules.toml, kept in edits.json next to the CSVs.
+"""Your own changes on top of rules.toml, kept in edits.json next to the CSVs (or only in memory, online).
 
 Precedence, strongest first: a single payment's category, then a merchant's category,
 then the first matching rule. Merchant renames apply to every payment to that merchant.
@@ -17,21 +17,23 @@ from .categorize import Rules
 
 @dataclass
 class Edits:
-    path: Path
+    path: Path | None                                             # None: kept in memory only
     categories: list[str] = field(default_factory=list)           # categories you added
     merchants: dict[str, dict] = field(default_factory=dict)      # merchant -> {"name", "category"}
     transactions: dict[str, dict] = field(default_factory=dict)   # payment id -> {"category"}
     dismissed: list[str] = field(default_factory=list)            # anomalies you marked as fine
 
     @classmethod
-    def load(cls, path: Path) -> "Edits":
-        if not path.exists():
+    def load(cls, path: Path | None) -> "Edits":
+        if path is None or not path.exists():
             return cls(path)
         raw = json.loads(path.read_text(encoding="utf-8") or "{}")
         return cls(path, raw.get("categories", []), raw.get("merchants", {}), raw.get("transactions", {}),
                    raw.get("dismissed", []))
 
     def save(self) -> None:
+        if self.path is None:
+            return
         payload = {"categories": self.categories, "merchants": self.merchants, "transactions": self.transactions,
                    "dismissed": self.dismissed}
         tmp = self.path.with_suffix(".json.tmp")

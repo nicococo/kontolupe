@@ -3,7 +3,7 @@
 
 [server]
 headless = true
-# only this computer can open the app; start with `--address 0.0.0.0` to open it from others
+# only this computer can open the app; start with `--lan` to open it from others
 address = "localhost"
 # serves ./static next to app.py, for the bundled typeface
 enableStaticServing = true

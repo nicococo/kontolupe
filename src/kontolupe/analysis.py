@@ -258,16 +258,17 @@ def spending_by_month(data: pd.DataFrame, today: date) -> pd.DataFrame:
     return out
 
 
-def _account_labels(balances: dict[str, Balance]) -> dict[str, str]:
-    """Account names, plus the shortest IBAN ending that tells same-named accounts apart."""
+def account_labels(names: dict[str, str]) -> dict[str, str]:
+    """Account names by account, plus the shortest IBAN ending that tells same-named accounts apart."""
     labels = {}
-    for account, bal in balances.items():
-        twins = [a for a, b in balances.items() if b.account_name == bal.account_name]
+    for account, name in names.items():
+        twins = [a for a, n in names.items() if n == name]
         if len(twins) == 1:
-            labels[account] = bal.account_name
+            labels[account] = name
             continue
-        n = next(n for n in range(4, len(account) + 1) if len({a[-n:] for a in twins}) == len(twins))
-        labels[account] = f"{bal.account_name} …{account[-n:]}"
+        longest = max(len(a) for a in twins)
+        n = next((n for n in range(4, longest) if len({a[-n:] for a in twins}) == len(twins)), longest)
+        labels[account] = f"{name} …{account[-n:]}"
     return labels
 
 
@@ -277,7 +278,7 @@ def balance_history(data: pd.DataFrame, balances: dict[str, Balance]) -> pd.Data
     The statement balance is taken to include every booked row in the export.
     """
     rows = []
-    labels = _account_labels(balances)
+    labels = account_labels({account: bal.account_name for account, bal in balances.items()})
     for account, bal in balances.items():
         label = labels[account]
         frame = data[(data["account"] == account) & (data["status"] != "Vorgemerkt")]

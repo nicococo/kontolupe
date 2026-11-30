@@ -1,6 +1,7 @@
 """Kontolupe: a private look at your bank account, built from the CSV exports in a folder.
 
-Start it with `uv run kontolupe` (reads ./data) or `uv run kontolupe --data path/to/folder`.
+Start it with `uv run kontolupe` (reads ./data) or `uv run kontolupe --data path/to/folder`. Started without
+a folder, as on Streamlit Community Cloud, it keeps files and edits in the session's memory only.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from kontolupe import charts as C
 from kontolupe.anomalies import detect
 from kontolupe.categorize import categorize, load_rules
 from kontolupe.edits import Edits, all_categories, apply
-from kontolupe.parse import (Balance, Mapping, latest_balances, load_directory, map_columns, read_statement, sniff,
+from kontolupe.parse import (Balance, Mapping, latest_balances, load_directory, load_files, map_columns, read_statement, sniff,
                              to_kontolupe_csv, with_keys)
 
 HERE = Path(__file__).resolve().parent
@@ -29,11 +30,12 @@ DEFAULT_RULES = HERE / "rules.toml"
 st.set_page_config(page_title="Kontolupe", page_icon="🔍", layout="wide", initial_sidebar_state="auto")
 
 
-def data_dir() -> Path:
+def data_dir() -> Path | None:
+    """The data folder, or None when started without one: then nothing is written to disk."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data", default=os.environ.get("KONTOLUPE_DATA", "data"))
+    parser.add_argument("--data", default=os.environ.get("KONTOLUPE_DATA"))
     args, _ = parser.parse_known_args()
-    return Path(args.data).expanduser().resolve()
+    return Path(args.data).expanduser().resolve() if args.data else None
 
 
 def shown(path: Path) -> str:
@@ -60,8 +62,12 @@ def signature(directory: Path) -> tuple:
 @st.cache_data(show_spinner=False)
 def load(directory: str, files: tuple):
     """Cached per folder and per state of its files: a new or changed export loads afresh."""
-    data, balances, problems = load_directory(Path(directory))
-    rules = load_rules(rules_file(Path(directory)))
+    return prepare(load_directory(Path(directory)), rules_file(Path(directory)))
+
+
+def prepare(loaded: tuple, rules_path: Path):
+    data, balances, problems = loaded
+    rules = load_rules(rules_path)
     if len(data):
         data = categorize(data, rules)
     return data, latest_balances(balances), problems, rules
@@ -179,9 +185,25 @@ def out(value: float) -> str:
 t = tokens()
 inject_style(t)
 directory = data_dir()
-directory.mkdir(parents=True, exist_ok=True)
-data, balances, problems, rules = load(str(directory), signature(directory))
-edits = Edits.load(directory / "edits.json")
+ONLINE = directory is None
+ONLINE_NOTE = ("In this online version, files you add and changes you make stay in this session's memory on the "
+               "server only. Nothing is written to disk, nothing is shared with other visitors, and it's all gone "
+               "when you close or reload the tab. To keep your data on your own computer, "
+               '<a href="https://github.com/nicococo/kontolupe" target="_blank">run Kontolupe there</a>.')
+if ONLINE:  # per session, and not in st.cache_data, which every session shares
+    session_files: dict[str, bytes] = st.session_state.setdefault("files", {})
+    state = tuple((name, hash(content)) for name, content in session_files.items())
+    if st.session_state.get("loaded_state") != state:
+        st.session_state["loaded"] = prepare(load_files(sorted(session_files.items())), DEFAULT_RULES)
+        st.session_state["loaded_state"] = state
+    data, balances, problems, rules = st.session_state["loaded"]
+    edits = st.session_state.setdefault("edits", Edits(None))
+    file_count = len(session_files)
+else:
+    directory.mkdir(parents=True, exist_ok=True)
+    data, balances, problems, rules = load(str(directory), signature(directory))
+    edits = Edits.load(directory / "edits.json")
+    file_count = len(signature(directory)) - 1
 if len(data):
     data = apply(data, rules, edits)
 spending_order = rules.spending + [c for c in edits.categories if c not in rules.spending]
@@ -378,8 +400,9 @@ def open_month(first: date) -> None:
 def transactions() -> None:
     selected = st.session_state.get("category")
     uncategorised = int((current["category"] == "Uncategorised").sum())
-    heading(f"{len(current)} payments", "Change a category or a merchant's name right in the table. Changes are saved to "
-            "<code>edits.json</code> next to your CSV files."
+    heading(f"{len(current)} payments", "Change a category or a merchant's name right in the table. "
+            + ("Changes are kept for this session only." if ONLINE else
+               "Changes are saved to <code>edits.json</code> next to your CSV files.")
             + (f" {uncategorised} in this period still need a category." if uncategorised else ""))
     query = st.text_input("Search", placeholder="Search merchant or purpose", label_visibility="collapsed",
                           icon=":material/search:")
@@ -392,7 +415,7 @@ def transactions() -> None:
     def saved() -> None:
         edits.save()
         st.session_state["edit_version"] = st.session_state.get("edit_version", 0) + 1
-        st.toast("Saved to edits.json")
+        st.toast("Saved for this session" if ONLINE else "Saved to edits.json")
         st.rerun()
 
     version = st.session_state.get("edit_version", 0)
@@ -585,8 +608,14 @@ def import_view() -> None:
     heading("Add your bank exports" if not first_time else "Welcome to Kontolupe",
             ("Drop the CSV files from your online banking here. " if not first_time else
              "Kontolupe shows where your money goes, from the CSV exports of your bank account. Drop your first file here to start. ")
-            + f"Files are read on the computer running Kontolupe and saved to <code>{html.escape(shown(directory))}</code>. "
-            "Nothing goes anywhere else.", "")
+            + ("" if ONLINE else
+               f"Files are read on the computer running Kontolupe and saved to <code>{html.escape(shown(directory))}</code>. "
+               "Nothing goes anywhere else."), "")
+    if ONLINE:
+        st.html(f'<p class="kb-file-facts">🔒 {ONLINE_NOTE}</p>')
+    if demo_button("import_demo"):
+        st.session_state["after_import"] = True
+        st.rerun()
     with st.expander("How to export from DKB"):
         st.markdown("1. Log in to DKB online banking (in the browser, not the app).\n"
                     "2. Open your account and go to **Umsätze**.\n"
@@ -642,12 +671,7 @@ def import_view() -> None:
             n = len(ready)
             if st.button(f"Add {n} file{'s' * (n != 1)} to your data", type="primary", icon=":material/add:"):
                 for name, content in ready:
-                    target = directory / name
-                    stem, k = Path(name).stem, 2
-                    while target.exists() and target.read_bytes() != content:
-                        target = directory / f"{stem}-{k}.csv"
-                        k += 1
-                    target.write_bytes(content)
+                    add_file(name, content)
                 st.session_state["upload_version"] = version + 1
                 st.toast(f"Added {n} file{'s' * (n != 1)}")
                 st.session_state["after_import"] = True
@@ -655,12 +679,12 @@ def import_view() -> None:
         else:
             st.caption("Nothing to add: these files hold no payments you don't already have.")
 
-    saved = sorted(directory.glob("*.csv"))
+    saved = sorted(session_files.items()) if ONLINE else [(path.name, path) for path in sorted(directory.glob("*.csv"))]
     if saved:
         st.html('<p class="kb-when" style="margin-top:2.2rem">Your files</p>')
-        for path in saved:
+        for name, source in saved:
             try:
-                statement = read_statement(path)
+                statement = read_statement(source, name)
                 f = statement.frame
                 text = (f'{statement.format}, {html.escape(str(f["account_name"].iloc[0]))}, '
                         f'{f["date"].min():%-d %b %Y} – {f["date"].max():%-d %b %Y}, {len(f)} payments'
@@ -668,14 +692,48 @@ def import_view() -> None:
             except ValueError:
                 text = "Kontolupe can't read this one. Remove it and add it again above to match up its columns."
             row = st.columns([9, 2], vertical_alignment="center")
-            row[0].html(f'<p class="kb-file">{html.escape(path.name)}</p><p class="kb-file-facts">{text}</p>')
+            row[0].html(f'<p class="kb-file">{html.escape(name)}</p><p class="kb-file-facts">{text}</p>')
             with row[1].popover("Remove", icon=":material/delete:", width="stretch"):
-                st.write(f"Move **{path.name}** out of your data? It goes to the `removed` folder next to it, "
+                st.write(f"Remove **{name}** from this session?" if ONLINE else
+                         f"Move **{name}** out of your data? It goes to the `removed` folder next to it, "
                          "so you can put it back.")
-                if st.button("Remove file", key=f"remove_{path.name}", type="primary"):
-                    (directory / "removed").mkdir(exist_ok=True)
-                    path.rename(directory / "removed" / path.name)
+                if st.button("Remove file", key=f"remove_{name}", type="primary"):
+                    if ONLINE:
+                        del session_files[name]
+                    else:
+                        (directory / "removed").mkdir(exist_ok=True)
+                        source.rename(directory / "removed" / name)
                     st.rerun()
+
+
+def demo_button(key: str, **kwargs) -> bool:
+    """Add a made-up household, with a new account number each time, marked "(Demo)" so it's easy to spot."""
+    if not st.button("Add a demo account with generated content", key=key, icon=":material/science:",
+                     help="Made-up payments for an invented household. Add several to try more accounts; "
+                          "remove one on the Import page.", **kwargs):
+        return False
+    from kontolupe.demo import demo_files
+    for name, text in demo_files().items():
+        add_file(name, text.encode("utf-8"))
+    return True
+
+
+def add_file(name: str, content: bytes) -> None:
+    """Keep an export under its own name, or a numbered one if a different file already has it."""
+    def taken(candidate: str) -> bytes | None:
+        if ONLINE:
+            return session_files.get(candidate)
+        target = directory / candidate
+        return target.read_bytes() if target.exists() else None
+
+    target, stem, k = name, Path(name).stem, 2
+    while taken(target) not in (None, content):
+        target = f"{stem}-{k}.csv"
+        k += 1
+    if ONLINE:
+        session_files[target] = content
+    else:
+        (directory / target).write_bytes(content)
 
 
 def map_unknown(name: str, raw: bytes) -> tuple[pd.DataFrame, Balance | None] | None:
@@ -795,21 +853,26 @@ with st.sidebar:
     else:
         period = options[choice]
 
-    accounts = sorted(data["account_name"].unique())
-    if len(accounts) > 1:
+    # by account number, so two accounts both called "Girokonto" stay apart; none picked means all of them
+    labels = A.account_labels(dict(zip(data["account"], data["account_name"])))
+    if len(labels) > 1:
         st.html('<p class="kb-side-label">Accounts</p>')
-        picked = st.multiselect("Accounts", accounts, default=accounts, label_visibility="collapsed",
-                                placeholder="All accounts")
+        picked = st.multiselect("Accounts", sorted(labels, key=labels.get), format_func=labels.get,
+                                label_visibility="collapsed", placeholder="All accounts combined")
         if picked:
-            data = data[data["account_name"].isin(picked)]
-            balances = {k: v for k, v in balances.items() if v.account_name in picked}
+            data = data[data["account"].isin(picked)]
+            balances = {k: v for k, v in balances.items() if k in picked}
 
-    files = len(signature(directory)) - 1
+    if demo_button("side_demo", width="stretch"):
+        st.rerun()
+
+    files = file_count
     uncategorised = int((data["category"] == "Uncategorised").sum())
     st.html(f'<p class="kb-side-foot">{len(data):,} payments from {files} file{"s" * (files != 1)}, '.replace(",", ".")
             + f'{data["date"].min():%-d %b %Y} to {data["date"].max():%-d %b %Y}. '
             + (f"{uncategorised} still uncategorised. " if uncategorised else "")
-            + f'Kept in <code>{html.escape(shown(directory))}</code>.</p>')
+            + ("Kept in this session's memory only, never on disk.</p>" if ONLINE else
+               f'Kept in <code>{html.escape(shown(directory))}</code>.</p>'))
 
 current = A.within(data, period)
 now = A.totals(current)

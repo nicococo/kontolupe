@@ -36,7 +36,14 @@ uvx --from git+https://github.com/nicococo/kontolupe kontolupe --demo
 ```
 
 This starts Kontolupe with **made-up data** for an invented household and opens it at
-<http://localhost:8501>. Look around; nothing is saved.
+<http://localhost:8501>. Look around; nothing is saved. The sidebar button **Add a demo account with
+generated content** adds another made-up household, with its own account number, marked "(Demo)". It works
+the same with your own data, and you remove a demo account on the Import page like any other file.
+
+There's also an online version on Streamlit Community Cloud, with the same button.
+Files you add there stay only in your session's memory on the server: nothing is written to disk, other
+visitors can't see them, and they're gone when you close or reload the tab. Still, that's someone else's
+server, so for your real bank data, run Kontolupe on your own computer.
 
 ## Use it with your own data
 
@@ -60,7 +67,7 @@ Add a new export whenever you like: overlapping exports are fine, duplicates are
 | `--data FOLDER` | where your exports and edits live (default `./data`, or `$KONTOLUPE_DATA`) |
 | `--demo` | start with made-up data instead |
 | `--port 8600` | use another port |
-| `--address 0.0.0.0` | allow other devices on your network to open it (there is no login, so only on a network you trust) |
+| `--lan` | allow other devices on your network to open it, and show its network address (there is no login, so only on a network you trust) |
 
 ### Which banks?
 
@@ -70,6 +77,23 @@ Add a new export whenever you like: overlapping exports are fine, duplicates are
   counterparty and the purpose. Kontolupe saves it as a *Kontolupe CSV* (below), which it always reads.
 
 Pull requests that add a bank's layout to [`parse.py`](src/kontolupe/parse.py) are very welcome.
+
+### Several accounts
+
+Drop the exports of all your accounts on the Import page, from DKB or any other bank. Kontolupe tells them
+apart by IBAN (or by the name you give a mapped export), so a current account, a joint account and a
+savings account can live in the same data folder.
+
+- **Pick accounts in the sidebar**: choose one or several, or leave the picker empty to see all accounts
+  combined. Every view and period follows your choice.
+- **Same names, still apart**: two accounts that are both called "Girokonto" show up as
+  "Girokonto …4821" and "Girokonto …0617".
+- **Per-account balances**: the balance chart draws a line per account, and an overdraft is flagged for the
+  account it happened in.
+- **Moves between your accounts** are sorted as *Transfers*, which stay out of income and spending, so
+  combining accounts doesn't count money twice.
+- **Try it without your own data**: *Add a demo account with generated content* in the sidebar adds made-up
+  accounts, each with a new account number and marked "(Demo)".
 
 ## What's inside
 
@@ -84,7 +108,8 @@ Pull requests that add a bank's layout to [`parse.py`](src/kontolupe/parse.py) a
 | **Import** | Add exports, preview them, map columns for other banks, remove files. |
 
 Every period works with every view: last month, this month, last or this week, the last 30 or 7 days,
-any single month, or a custom range.
+any single month, or a custom range. With several accounts, pick the ones to look at in the sidebar, or
+leave it empty to see them all combined.
 
 <table>
   <tr>
@@ -138,11 +163,12 @@ The `balance` line is optional: with it, Kontolupe can draw your balance over ti
 
 ## Privacy, precisely
 
-- Kontolupe reads and writes only the data folder you give it.
+- Kontolupe reads and writes only the data folder you give it. Started without one, as the online version
+  is, it writes nothing at all: files and edits stay in the session's memory and are gone when it ends.
 - The browser talks only to the Kontolupe process on your computer. The typeface is bundled and
   Streamlit's usage statistics are switched off.
-- By default only your own computer can open the app. `--address 0.0.0.0` opens it to your network; there is
-  no login, so use that only at home.
+- By default only your own computer can open the app. `--lan` opens it to your network; there is no login,
+  so use that only at home.
 - The Import page "uploads" from your browser to the Kontolupe process, which runs on the same machine or
   one you chose.
 
@@ -152,7 +178,7 @@ The `balance` line is optional: with it, Kontolupe can draw your balance over ti
 uv sync
 uv run pytest                    # the test suite
 uv run kontolupe --demo          # look at it
-uv run python -m kontolupe.demo examples   # regenerate the example exports
+uv run python -m kontolupe.demo examples   # write another made-up account's exports
 ```
 
 The code is small and plain: [`parse.py`](src/kontolupe/parse.py) reads exports,
@@ -167,6 +193,10 @@ Streamlit app. Built with [Streamlit](https://streamlit.io), [pandas](https://pa
 - Run entirely in the browser with [stlite](https://github.com/whitphx/stlite) (no install, still no server)
 - More bank layouts out of the box
 - Direct, local bank sync via FinTS
+
+## Changelog
+
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
