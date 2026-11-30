@@ -1,0 +1,49 @@
+# Kontolupe's Streamlit settings. Nothing here reaches the internet: the typeface ships
+# with the app and Streamlit's usage statistics are off.
+
+[server]
+headless = true
+# only this computer can open the app; start with `--address 0.0.0.0` to open it from others
+address = "localhost"
+# serves ./static next to app.py, for the bundled typeface
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#1f63b8"
+backgroundColor = "#f3f5f7"
+secondaryBackgroundColor = "#e8ecf0"
+textColor = "#15212e"
+borderColor = "#dde2e8"
+baseRadius = "0.5rem"
+font = "Schibsted Grotesk"
+dataframeHeaderBackgroundColor = "#e8ecf0"
+dataframeHeaderTextColor = "#4a5766"
+dataframeBorderColor = "#dde2e8"
+showWidgetBorder = true
+
+[[theme.fontFaces]]
+family = "Schibsted Grotesk"
+url = "app/static/SchibstedGrotesk.ttf"
+weight = "400 900"
+
+[theme.sidebar]
+backgroundColor = "#e9edf1"
+secondaryBackgroundColor = "#dde2e8"
+
+[theme.dark]
+primaryColor = "#6aa6ee"
+backgroundColor = "#10161d"
+secondaryBackgroundColor = "#18212a"
+textColor = "#e8edf2"
+borderColor = "#26313c"
+dataframeHeaderBackgroundColor = "#18212a"
+dataframeHeaderTextColor = "#aab4bf"
+dataframeBorderColor = "#26313c"
+
+[theme.dark.sidebar]
+backgroundColor = "#0b1016"
+secondaryBackgroundColor = "#18212a"

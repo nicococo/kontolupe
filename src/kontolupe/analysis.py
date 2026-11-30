@@ -1,0 +1,416 @@
+"""Periods, totals, comparisons, balance history and recurring-payment detection."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+
+from .parse import Balance
+
+
+@dataclass(frozen=True)
+class Period:
+    key: str
+    label: str        # shown in the period switcher
+    title: str        # shown as the headline, e.g. "November 2026"
+    start: date
+    end: date         # inclusive
+    noun: str         # "month", "week", "30 days" — used in sentences
+
+    @property
+    def days(self) -> int:
+        return (self.end - self.start).days + 1
+
+    def shift(self, n: int) -> "Period":
+        """The comparable period n steps back (calendar-aware for months)."""
+        if self.key in ("last_month", "this_month", "month"):
+            first = _add_months(self.start.replace(day=1), -n)
+            last = _month_end(first)
+            end = last if self.key != "this_month" else min(last, first.replace(day=min(self.end.day, last.day)))
+            return Period("month", self.label, first.strftime("%B %Y"), first, end, self.noun)
+        step = 7 if self.key in ("last_week", "this_week") else self.days
+        delta = timedelta(days=step * n)
+        return Period(self.key, self.label, self.title, self.start - delta, self.end - delta, self.noun)
+
+
+def _add_months(d: date, n: int) -> date:
+    month = d.month - 1 + n
+    return d.replace(year=d.year + month // 12, month=month % 12 + 1, day=1)
+
+
+def _month_end(d: date) -> date:
+    return _add_months(d, 1) - timedelta(days=1)
+
+
+def _span(start: date, end: date) -> str:
+    if start.year == end.year:
+        return f"{start:%-d %b} – {end:%-d %b %Y}"
+    return f"{start:%-d %b %Y} – {end:%-d %b %Y}"
+
+
+def periods(today: date) -> dict[str, Period]:
+    this_month = today.replace(day=1)
+    last_month = _add_months(this_month, -1)
+    this_week = today - timedelta(days=today.weekday())
+    last_week = this_week - timedelta(days=7)
+    d30, d7 = today - timedelta(days=29), today - timedelta(days=6)
+    return {p.key: p for p in [
+        Period("last_month", "Last month", last_month.strftime("%B %Y"), last_month, this_month - timedelta(days=1), "month"),
+        Period("last_week", "Last week", f"Week {last_week.isocalendar().week}, {_span(last_week, this_week - timedelta(days=1))}",
+               last_week, this_week - timedelta(days=1), "week"),
+        Period("d30", "Last 30 days", _span(d30, today), d30, today, "30 days"),
+        Period("d7", "Last 7 days", _span(d7, today), d7, today, "7 days"),
+        Period("this_month", "This month", f"{today:%B %Y} so far", this_month, today, "month so far"),
+        Period("this_week", "This week", f"This week, {_span(this_week, today)}", this_week, today, "week so far"),
+    ]}
+
+
+def month_period(first: date) -> Period:
+    first = first.replace(day=1)
+    return Period("month", "Pick a month", first.strftime("%B %Y"), first, _month_end(first), "month")
+
+
+def months_with_data(data: pd.DataFrame) -> list[date]:
+    """First days of every month the exports touch, newest first."""
+    if data.empty:
+        return []
+    first, last = data["date"].min().date().replace(day=1), data["date"].max().date().replace(day=1)
+    out, month = [], last
+    while month >= first:
+        out.append(month)
+        month = _add_months(month, -1)
+    return out
+
+
+def custom_period(start: date, end: date) -> Period:
+    return Period("custom", "Custom", _span(start, end), start, end, f"{(end - start).days + 1} days")
+
+
+def within(data: pd.DataFrame, period: Period) -> pd.DataFrame:
+    dates = data["date"].dt.date
+    return data[(dates >= period.start) & (dates <= period.end)]
+
+
+def spending_amount(data: pd.DataFrame) -> pd.Series:
+    """Positive numbers for money spent; refunds come through as negatives."""
+    return -data.loc[data["kind"] == "spending", "amount"]
+
+
+@dataclass
+class Totals:
+    income: float
+    spending: float
+    count: int
+
+    @property
+    def net(self) -> float:
+        return self.income - self.spending
+
+    @property
+    def savings_rate(self) -> float | None:
+        return self.net / self.income if self.income > 0 else None
+
+
+def totals(data: pd.DataFrame) -> Totals:
+    income = data.loc[data["kind"] == "income", "amount"].sum()
+    return Totals(float(income), float(spending_amount(data).sum()), int((data["kind"] != "excluded").sum()))
+
+
+def history_start(data: pd.DataFrame) -> date | None:
+    return data["date"].min().date() if len(data) else None
+
+
+def baseline_periods(data: pd.DataFrame, period: Period, n: int = 6) -> list[Period]:
+    """Up to n earlier comparable periods that are fully covered by the data."""
+    first = history_start(data)
+    if first is None:
+        return []
+    return [p for p in (period.shift(i) for i in range(1, n + 1)) if p.start >= first]
+
+
+def typical_totals(data: pd.DataFrame, period: Period) -> Totals | None:
+    """The median earlier comparable period (needs at least two)."""
+    past = [totals(within(data, p)) for p in baseline_periods(data, period)]
+    if len(past) < 2:
+        return None
+    return Totals(float(np.median([t.income for t in past])), float(np.median([t.spending for t in past])), 0)
+
+
+def pace(data: pd.DataFrame, period: Period) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """Cumulative spending by day of period, for the period and the median earlier period."""
+
+    def cumulative(p: Period) -> pd.Series:
+        frame = within(data, p)
+        frame = frame[frame["kind"] == "spending"]
+        offset = (frame["date"].dt.date - p.start).apply(lambda d: d.days)
+        daily = (-frame["amount"]).groupby(offset).sum()
+        return daily.reindex(range(p.days), fill_value=0.0).cumsum()
+
+    current = cumulative(period)
+    days = pd.date_range(period.start, period.end)
+    now = pd.DataFrame({"day": days, "offset": range(period.days), "spent": current.values})
+    past = baseline_periods(data, period)
+    if len(past) < 2:
+        return now, None
+    length = period.days
+    stacked = np.vstack([cumulative(p).reindex(range(length)).ffill().values[:length] for p in past])
+    typical = pd.DataFrame({
+        "day": days, "offset": range(length),
+        "median": np.median(stacked, axis=0),
+        "low": np.percentile(stacked, 25, axis=0), "high": np.percentile(stacked, 75, axis=0),
+    })
+    return now, typical
+
+
+def by_category(data: pd.DataFrame, period: Period, order: list[str]) -> pd.DataFrame:
+    """Spending per category now, in the previous period and in a typical period."""
+    def per_cat(frame: pd.DataFrame) -> pd.Series:
+        spend = frame[frame["kind"] == "spending"]
+        return (-spend["amount"]).groupby(spend["category"]).sum()
+
+    current = per_cat(within(data, period))
+    previous = per_cat(within(data, period.shift(1)))
+    past = baseline_periods(data, period)
+    typical = (
+        pd.concat([per_cat(within(data, p)) for p in past], axis=1).fillna(0).median(axis=1)
+        if len(past) >= 2 else pd.Series(dtype=float)
+    )
+    result = pd.DataFrame({"spent": current, "previous": previous, "typical": typical}).fillna(0.0)
+    result = result[(result["spent"].abs() > 0.005) | (result["typical"] > 0.005)]
+    rank = {c: i for i, c in enumerate(order)}
+    result["order"] = [rank.get(c, len(rank)) for c in result.index]
+    return result.sort_values("spent", ascending=False).rename_axis("category").reset_index()
+
+
+def pnl(data: pd.DataFrame, period: Period) -> pd.DataFrame:
+    """Running result over the period: everything in minus everything out, day by day."""
+    frame = within(data, period)
+    frame = frame[frame["kind"] != "excluded"]
+    days = pd.date_range(period.start, period.end)
+    net = frame.groupby(frame["date"].dt.normalize())["amount"].sum().reindex(days, fill_value=0.0)
+    inflow = frame[frame["amount"] > 0].groupby(frame["date"].dt.normalize())["amount"].sum().reindex(days, fill_value=0.0)
+    outflow = frame[frame["amount"] < 0].groupby(frame["date"].dt.normalize())["amount"].sum().reindex(days, fill_value=0.0)
+    return pd.DataFrame({"day": days, "net": net.values, "in": inflow.values, "out": -outflow.values,
+                         "result": net.cumsum().values})
+
+
+def pnl_events(data: pd.DataFrame, period: Period, n: int = 4) -> pd.DataFrame:
+    """The few payments that move the running result most, for labelling the curve."""
+    frame = within(data, period)
+    frame = frame[frame["kind"] != "excluded"]
+    return frame.reindex(frame["amount"].abs().sort_values(ascending=False).index).head(n)
+
+
+def lowest_point(data: pd.DataFrame, period: Period) -> float:
+    """How much you'd need at the start of the period for the account never to go below zero.
+
+    Counts every payment, transfers included, since they leave the account too. Bookings carry
+    no time of day, so the balance is checked at the end of each day.
+    """
+    frame = within(data, period)
+    running = frame["amount"].groupby(frame["date"].dt.normalize()).sum().cumsum()
+    return float(max(0.0, -running.min())) if len(frame) else 0.0
+
+
+@dataclass
+class Buffer:
+    needs: dict[date, float]   # first of month -> amount needed at its start
+    median: float
+    max: float
+    worst: date
+
+
+def full_months(data: pd.DataFrame, today: date) -> list[date]:
+    """First days of the finished months the exports cover from start to end, oldest first."""
+    first = history_start(data)
+    return [m for m in sorted(months_with_data(data)) if m >= first and _month_end(m) < today] if first else []
+
+
+def buffer(data: pd.DataFrame, today: date) -> Buffer | None:
+    """The start-of-month cushion that kept every finished, fully exported month at or above zero."""
+    months = full_months(data, today)
+    if not months:
+        return None
+    needs = {m: lowest_point(data, month_period(m)) for m in months}
+    worst = max(needs, key=needs.get)
+    return Buffer(needs, float(np.median(list(needs.values()))), needs[worst], worst)
+
+
+def monthly(data: pd.DataFrame) -> pd.DataFrame:
+    frame = data[data["kind"] != "excluded"].copy()
+    frame["month"] = frame["date"].dt.to_period("M").dt.to_timestamp()
+    income = frame[frame["kind"] == "income"].groupby("month")["amount"].sum()
+    spent = (-frame[frame["kind"] == "spending"]["amount"]).groupby(frame["month"]).sum()
+    out = pd.DataFrame({"income": income, "spending": spent}).fillna(0.0).sort_index()
+    out["net"] = out["income"] - out["spending"]
+    return out.rename_axis("month").reset_index()
+
+
+def spending_by_month(data: pd.DataFrame, today: date) -> pd.DataFrame:
+    """Total spending of each full month, with its year, for comparing months within and across years."""
+    months = pd.to_datetime(full_months(data, today))
+    spent = monthly(data).set_index("month")["spending"].reindex(months, fill_value=0.0)
+    out = spent.rename_axis("month").reset_index()
+    out["year"] = out["month"].dt.year
+    return out
+
+
+def _account_labels(balances: dict[str, Balance]) -> dict[str, str]:
+    """Account names, plus the shortest IBAN ending that tells same-named accounts apart."""
+    labels = {}
+    for account, bal in balances.items():
+        twins = [a for a, b in balances.items() if b.account_name == bal.account_name]
+        if len(twins) == 1:
+            labels[account] = bal.account_name
+            continue
+        n = next(n for n in range(4, len(account) + 1) if len({a[-n:] for a in twins}) == len(twins))
+        labels[account] = f"{bal.account_name} …{account[-n:]}"
+    return labels
+
+
+def balance_history(data: pd.DataFrame, balances: dict[str, Balance]) -> pd.DataFrame:
+    """Daily end-of-day balance per account, reconstructed backwards from the statement balance.
+
+    The statement balance is taken to include every booked row in the export.
+    """
+    rows = []
+    labels = _account_labels(balances)
+    for account, bal in balances.items():
+        label = labels[account]
+        frame = data[(data["account"] == account) & (data["status"] != "Vorgemerkt")]
+        if frame.empty:
+            continue
+        daily = frame.groupby(frame["date"].dt.normalize())["amount"].sum().sort_index()
+        days = pd.date_range(daily.index.min(), max(daily.index.max(), pd.Timestamp(bal.as_of)))
+        flows = daily.reindex(days, fill_value=0.0)
+        # balance at end of day d = final balance - everything booked after d
+        after = flows[::-1].cumsum()[::-1].shift(-1, fill_value=0.0)
+        for day, value in zip(days, bal.amount - after):
+            rows.append({"date": day, "account": label, "balance": value})
+    return pd.DataFrame(rows, columns=["date", "account", "balance"])
+
+
+@dataclass
+class Recurring:
+    merchant: str
+    category: str
+    cadence: str
+    typical: float
+    last: float
+    last_date: date
+    next_date: date
+    count: int
+    changed: bool        # last amount differs noticeably from the usual one
+    active: bool         # seen within roughly one cycle
+    yearly_cost: float
+    key: str = ""        # the merchant as the bank calls it
+    dates: tuple = ()    # every charge, oldest first
+    period_days: float = 30.4
+
+
+CADENCES = [("weekly", 7, 2), ("monthly", 30.4, 6), ("quarterly", 91, 12), ("half-yearly", 182, 20), ("yearly", 365, 30)]
+PER_YEAR = {"weekly": 52, "monthly": 12, "quarterly": 4, "half-yearly": 2, "yearly": 1}
+
+
+def recurring(data: pd.DataFrame, today: date, kind: str = "spending") -> list[Recurring]:
+    """Payments to (or, with kind="income", from) the same merchant at a steady interval with a steady amount."""
+    sign = -1 if kind == "spending" else 1
+    out = data[(data["kind"] == kind) & (data["amount"] * sign > 0)]
+    if "merchant_key" not in out:
+        out = out.assign(merchant_key=out["merchant"])
+    found = []
+    for (merchant, category), group in out.groupby(["merchant", "category"]):
+        # several charges on one day (e.g. two school fees) count as one charge
+        per_day = (sign * group["amount"]).groupby(group["date"].dt.normalize()).sum().sort_index()
+        if len(per_day) < 3:
+            continue
+        gaps = np.diff(per_day.index.values).astype("timedelta64[D]").astype(int)
+        median_gap = float(np.median(gaps))
+        cadence = next(((name, length) for name, length, tol in CADENCES if abs(median_gap - length) <= tol), None)
+        if cadence is None:
+            continue
+        name, length = cadence
+        regular = np.mean(np.abs(gaps - length) <= max(3, length * 0.2))
+        amounts = per_day.values
+        typical = float(np.median(amounts))
+        # bills like electricity vary, so allow a wide band; flat fees are what price changes are judged on
+        steady = np.mean(np.abs(amounts - typical) <= max(1.0, typical * 0.4))
+        if regular < 0.7 or steady < 0.6:
+            continue
+        flat = np.mean(np.abs(amounts[:-1] - typical) <= max(0.5, typical * 0.02)) >= 0.8
+        last_date = per_day.index[-1].date()
+        found.append(Recurring(
+            merchant=merchant, category=category, cadence=name, typical=typical,
+            last=float(amounts[-1]), last_date=last_date,
+            next_date=last_date + timedelta(days=round(length)), count=len(per_day),
+            changed=flat and abs(amounts[-1] - typical) > max(0.5, typical * 0.03),
+            active=(today - last_date).days <= length * 1.5 + 5,
+            yearly_cost=typical * PER_YEAR[name],
+            key=group["merchant_key"].iloc[0], dates=tuple(d.date() for d in per_day.index), period_days=length,
+        ))
+    return sorted(found, key=lambda r: (not r.active, -r.yearly_cost))
+
+
+def weekday_profile(data: pd.DataFrame, weeks: int = 26, today: date | None = None) -> pd.DataFrame:
+    """Spending per calendar day over recent weeks, for a week × weekday heatmap."""
+    today = today or date.today()
+    start = today - timedelta(days=today.weekday()) - timedelta(weeks=weeks - 1)
+    frame = data[(data["kind"] == "spending") & (data["date"].dt.date >= start)]
+    daily = (-frame["amount"]).groupby(frame["date"].dt.normalize()).sum()
+    days = pd.date_range(start, today)
+    grid = pd.DataFrame({"date": days, "spent": daily.reindex(days, fill_value=0.0).values})
+    grid["week"] = grid["date"] - pd.to_timedelta(grid["date"].dt.weekday, unit="D")
+    grid["weekday"] = grid["date"].dt.weekday
+    return grid
+
+
+def insights(data: pd.DataFrame, period: Period, cats: pd.DataFrame, recurring_list: list[Recurring]) -> list[str]:
+    """A handful of plain-language observations about the period."""
+    notes: list[str] = []
+    frame = within(data, period)
+    spend = frame[(frame["kind"] == "spending") & (frame["amount"] < 0)]
+
+    if len(cats) and cats["typical"].sum() > 0:
+        cats = cats.assign(diff=cats["spent"] - cats["typical"])
+        up = cats.sort_values("diff", ascending=False).iloc[0]
+        down = cats.sort_values("diff").iloc[0]
+        if up["diff"] > 25:
+            notes.append(f"**{up['category']}** ran {eur(up['diff'])} above a typical {period.noun} ({eur(up['spent'])} vs. {eur(up['typical'])}).")
+        if down["diff"] < -25:
+            notes.append(f"**{down['category']}** came in {eur(-down['diff'])} below usual.")
+
+    if len(spend):
+        big = spend.loc[spend["amount"].idxmin()]
+        share = -big["amount"] / max(spending_amount(frame).sum(), 1)
+        notes.append(f"Largest payment: **{big['merchant']}**, {eur(-big['amount'])} on {big['date']:%-d %b}, {share:.0%} of all spending.")
+
+        seen_before = set(data[data["date"].dt.date < period.start]["merchant"])
+        if seen_before:
+            new = spend[~spend["merchant"].isin(seen_before)]
+            if len(new):
+                names = new.groupby("merchant")["amount"].sum().sort_values().index[:3]
+                notes.append(f"New this {period.noun.split()[0]}: {', '.join(f'**{n}**' for n in names)}"
+                             f"{' and others' if new['merchant'].nunique() > 3 else ''}.")
+
+        top = (-spend["amount"]).groupby(spend["merchant"]).agg(["sum", "count"]).sort_values("sum", ascending=False)
+        frequent = top[top["count"] >= 3]
+        if len(frequent):
+            name, row = frequent.index[0], frequent.iloc[0]
+            notes.append(f"Most frequent: **{name}**, {int(row['count'])} payments adding up to {eur(row['sum'])}.")
+
+    changed = [r for r in recurring_list if r.active and r.changed and r.last_date >= period.start]
+    for r in changed[:2]:
+        direction = "up" if r.last > r.typical else "down"
+        notes.append(f"**{r.merchant}** charged {eur(r.last)}, {direction} from the usual {eur(r.typical)}.")
+    return notes
+
+
+def eur(value: float, decimals: int | None = None) -> str:
+    """German-style euro amounts: 1.234,56 € (whole euros from 1.000 € up)."""
+    if decimals is None:
+        decimals = 0 if abs(value) >= 1000 else 2
+    text = f"{abs(value):,.{decimals}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+    return f"{"−" if value < 0 else ""}{text}\u00a0€"

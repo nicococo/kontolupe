@@ -1,0 +1,119 @@
+# Kontolupe's default categorisation rules.
+#
+# To make your own, copy this file into your data folder as rules.toml and edit it there:
+# Kontolupe then uses yours instead. Single payments and merchants can also be recategorised
+# right in the app, which is often quicker.
+#
+# Rules are checked top to bottom; the first match wins. `match` is a case-insensitive
+# regular expression tested against "counterparty | purpose". `merchant` optionally
+# replaces the bank's raw counterparty name with something readable. `direction`
+# ("in" or "out") limits a rule to money coming in or going out.
+
+# Spending categories, in display order. The first eight get a fixed colour each.
+spending = [
+  "Housing", "Groceries", "Kids & school", "Mobility", "Shopping",
+  "Utilities", "Leisure", "Subscriptions", "Phone & internet", "Eating out",
+  "Health", "Insurance", "Cash", "Fees & taxes", "Uncategorised",
+]
+
+income = ["Salary", "Child benefit", "Refunds", "Other income"]
+
+# Categories left out of income and spending totals, e.g. moves between your own accounts.
+excluded = ["Transfers"]
+
+[[rule]]
+category = "Transfers"
+match = "umbuchung|übertrag|uebertrag|eigenes konto|sparplan|tagesgeld"
+
+[[rule]]
+category = "Housing"
+merchant = "Rent"
+match = "\\bmiete\\b|hausgeld|nebenkosten"
+
+[[rule]]
+category = "Groceries"
+match = "rewe|edeka|aldi|lidl|penny|netto|kaufland|norma|tegut|alnatura|denns|dm-drogerie|\\bdm\\b|rossmann|müller drogerie"
+
+[[rule]]
+category = "Kids & school"
+match = "kita|kindergarten|krippe|schule|\\bhort\\b|musikschule|montessori|waldorf"
+
+[[rule]]
+category = "Mobility"
+merchant = "Public transport (LogPay)"
+match = "logpay"
+
+[[rule]]
+category = "Mobility"
+match = "autohaus|werkstatt|reifen|esso|aral|shell|\\bjet\\b|totalenergies|agip|omv|tankstelle|deutsche bahn|\\bdb\\b vertrieb|\\bmvv\\b|\\bbvg\\b|\\bhvv\\b|flixbus|parken|ladesäule|deutschlandticket"
+
+[[rule]]
+category = "Utilities"
+match = "tibber|stadtwerke|e\\.on|vattenfall|enbw|lichtblick|strom|\\bgas\\b|wasser|rundfunk"
+
+[[rule]]
+category = "Phone & internet"
+merchant = "congstar"
+match = "congstar"
+
+[[rule]]
+category = "Phone & internet"
+match = "congstar|telekom|vodafone|\\bo2\\b|telefonica|1&1|1und1|fraenk|winsim"
+
+[[rule]]
+category = "Subscriptions"
+match = "netflix|spotify|disney|apple|itunes|google \\*|youtube|audible|dazn|chatgpt|openai|anthropic"
+
+[[rule]]
+category = "Leisure"
+match = "hallenbad|schwimmbad|kino|museum|theater|fitness|sport|ticket|eventim"
+
+[[rule]]
+category = "Shopping"
+merchant = "Amazon"
+match = "amazon|amzn"
+
+[[rule]]
+category = "Shopping"
+merchant = "Kleinanzeigen"
+match = "kleinanzeigen"
+
+[[rule]]
+category = "Shopping"
+match = "ebay|zalando|ikea|\\botto\\b|decathlon|mediamarkt|saturn|\\bobi\\b|bauhaus|hornbach|thalia"
+
+[[rule]]
+category = "Eating out"
+match = "restaurant|pizzeria|cafe|café|bäckerei|baeckerei|mcdonald|burger|lieferando|wolt"
+
+[[rule]]
+category = "Health"
+match = "apotheke|arzt|praxis|klinik|optik|zahn"
+
+[[rule]]
+category = "Insurance"
+match = "versicherung|allianz|huk|ergo|axa|debeka|signal iduna|continentale"
+
+[[rule]]
+category = "Cash"
+merchant = "Cash withdrawal"
+match = "bargeld|geldautomat|\\batm\\b"
+
+[[rule]]
+category = "Refunds"
+direction = "in"
+match = "erstattung|rückzahlung|rueckzahlung|finanzamt"
+
+[[rule]]
+category = "Fees & taxes"
+match = "finanzamt|gemeinde|rathaus|gebühr|kfz-steuer|bürgeramt"
+
+[[rule]]
+category = "Child benefit"
+merchant = "Kindergeld"
+match = "familienkasse"
+
+[[rule]]
+category = "Salary"
+direction = "in"
+match = "gehalt|lohn|bezüge|salary"

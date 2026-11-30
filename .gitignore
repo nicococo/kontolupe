@@ -1,0 +1,17 @@
+# Your bank data never goes into git: every CSV is ignored except the made-up examples.
+data/
+*.csv
+!examples/*.csv
+edits.json
+removed/
+
+# Python and tools
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
