@@ -1,7 +1,7 @@
 [project]
 name = "kontolupe"
 version = "0.1.0"
-description = "See where your money goes: insights, charts and anomaly alerts from your bank's CSV exports, on your own computer."
+description = "The open-source replacement for Finanzguru's analysis: spending, fixed costs, anomalies and FIRE from your bank's CSV exports, on your own computer."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

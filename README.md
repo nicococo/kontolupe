@@ -1,6 +1,6 @@
 # Kontolupe
 
-**See where your money goes, without handing your bank data to anyone.**
+**The open-source replacement for Finanzguru's analysis. No bank login, no cloud, no contracts to sell you.**
 
 [![Try the demo in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/)
 [![CI](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml/badge.svg)](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml)
@@ -8,19 +8,19 @@
 
 English · [**Deutsch ↓**](#auf-deutsch)
 
-Kontolupe (German for *account magnifier*) turns the CSV exports from your online banking into a clear
-overview of your finances: what came in, what went out, where it went, what's fixed every month and what
-looks odd. It runs on your own computer. There's no account, no cloud, no bank login and no tracking.
+Finanzguru wants your bank login, keeps your transactions on its servers and earns its money selling you
+contracts. Kontolupe (German for *account magnifier*) does the part you actually came for: where your money
+goes, what's spoken for every month, what looks wrong, and how far financial independence is. It works from
+the CSV exports your bank already gives you, runs on your own computer, and nothing leaves it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
   <img alt="The overview: last month's spending and income in one sentence, the running result through the month, and the key figures" src="docs/screenshots/overview-light.png">
 </picture>
 
-## Why another finance app?
+## Why not just use Finanzguru?
 
-Apps like Finanzguru give you a good overview, but they ask for your bank login, keep your transactions on
-their servers, and earn money by selling you contracts. Kontolupe is the opposite approach:
+Because your bank data is nobody's business model. Kontolupe is the opposite approach:
 
 - **Private by design.** Your files are read on your computer and stay there. The app contacts no server
   at all, not even for fonts, and you can check that in your browser's network tab.
@@ -30,6 +30,9 @@ their servers, and earn money by selling you contracts. Kontolupe is the opposit
 - **Simple to run and to understand.** One command to start. Your data is a folder of CSV files; your edits
   are one JSON file next to them. Nothing to migrate, nothing to lose.
 - **Open source.** Read the code, change the rules, keep it forever.
+
+The trade-off, honestly: you download a CSV export now and then instead of an automatic sync, and Kontolupe
+analyses your money but doesn't switch your contracts for you.
 
 *Kontolupe isn't affiliated with Finanzguru or any bank.*
 
@@ -218,7 +221,8 @@ The `balance` line is optional: with it, Kontolupe can draw your balance over ti
 
 ## Auf Deutsch
 
-**Sieh, wohin dein Geld geht, ohne deine Bankdaten irgendwem zu geben.**
+**Die Open-Source-Alternative zur Finanzguru-Analyse. Ohne Bank-Login, ohne Cloud, ohne Verträge, die dir
+jemand verkaufen will.**
 
 [![Demo auf Deutsch ausprobieren](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/?lang=de)
 
@@ -227,11 +231,12 @@ was rausging, wohin es ging, was jeden Monat fest verplant ist und was auffällt
 Computer. Kein Konto, keine Cloud, kein Bank-Login, kein Tracking. Die ganze Oberfläche gibt es auf Deutsch
 und Englisch.
 
-**Warum noch eine Finanz-App?** Apps wie Finanzguru geben einen guten Überblick, wollen dafür aber deinen
-Bank-Login, speichern deine Umsätze auf ihren Servern und verdienen an vermittelten Verträgen. Kontolupe liest
-nur Dateien, die du selbst herunterlädst, und schickt nichts irgendwohin: nicht einmal Schriften werden
-nachgeladen, das kannst du im Netzwerk-Tab deines Browsers prüfen. Kontolupe gehört weder zu Finanzguru noch
-zu einer Bank.
+**Warum nicht einfach Finanzguru?** Finanzguru will deinen Bank-Login, speichert deine Umsätze auf seinen
+Servern und verdient an Verträgen, die es dir vermittelt. Deine Bankdaten sind aber kein Geschäftsmodell.
+Kontolupe liest nur Dateien, die du selbst herunterlädst, und schickt nichts irgendwohin: nicht einmal
+Schriften werden nachgeladen, das kannst du im Netzwerk-Tab deines Browsers prüfen. Der Haken, ehrlich gesagt:
+Du lädst ab und zu einen CSV-Export herunter, statt automatisch zu synchronisieren, und Kontolupe analysiert
+dein Geld, wechselt aber keine Verträge für dich. Kontolupe gehört weder zu Finanzguru noch zu einer Bank.
 
 ### Ausprobieren
 
