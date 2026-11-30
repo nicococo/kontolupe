@@ -2,6 +2,8 @@
 
 **See where your money goes, without handing your bank data to anyone.**
 
+[![Try the demo in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/)
+
 Kontolupe (German for *account magnifier*) turns the CSV exports from your online banking into a clear
 overview of your finances: what came in, what went out, where it went, what's fixed every month and what
 looks odd. It runs on your own computer. There's no account, no cloud, no bank login and no tracking.
@@ -40,7 +42,8 @@ This starts Kontolupe with **made-up data** for an invented household and opens 
 generated content** adds another made-up household, with its own account number, marked "(Demo)". It works
 the same with your own data, and you remove a demo account on the Import page like any other file.
 
-There's also an online version on Streamlit Community Cloud, with the same button.
+There's also an [online version](https://kontolupe.streamlit.app/) on Streamlit Community Cloud, with the
+same button.
 Files you add there stay only in your session's memory on the server: nothing is written to disk, other
 visitors can't see them, and they're gone when you close or reload the tab. Still, that's someone else's
 server, so for your real bank data, run Kontolupe on your own computer.
