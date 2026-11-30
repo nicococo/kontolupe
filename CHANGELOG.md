@@ -4,6 +4,28 @@ All notable changes to Kontolupe are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Bank layouts as templates** in `banks.toml`: ING, Sparkasse (CSV-CAMT V2 and CSV-MT940, also LBBW/BW-Bank),
+  Volksbank/Raiffeisenbank/Sparda/PSD/GLS, Deutsche Bank/Postbank/norisbank, Commerzbank, N26, C24 and Vivid,
+  next to DKB; comdirect and Revolut from published descriptions, not yet tested with a real export. A
+  `banks.toml` in the data folder adds your own layouts. The Import page lists every bank with its export path.
+- **German**: the whole app in English or German, switched in the sidebar, starting in the browser's language;
+  `?lang=de` in a link picks German. Categories are shown translated but stored in English, so edits work in
+  both languages.
+- **FIRE view**: savings rate over the last 12 full months, FIRE and lean FIRE number, years to financial
+  independence from your own inputs, the savings-rate table, and the levers that move it.
+- An *Investments* category for transfers to brokers and ETF savings plans: counted as saved, not spent.
+
+### Changed
+
+- Accounts carry their bank's name ("ING Girokonto"), so accounts at different banks are told apart at a glance.
+- Income rules now come before spending rules: a salary paid by a clinic was sorted as health spending.
+- Bookings of 0,00 € (bank notices such as account statements) are left out.
+- Demo households always earn at least what they spend.
+
 ## [0.1.0] - 2026-11-30
 
 The first public release.
@@ -49,4 +71,5 @@ The first public release.
 - `--data FOLDER` chooses the data folder, `--port` the port, and `--lan` opens it to other devices on your
   network and shows the address to use.
 
+[Unreleased]: https://github.com/nicococo/kontolupe/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/nicococo/kontolupe/releases/tag/v0.1.0

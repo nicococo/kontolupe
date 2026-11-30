@@ -84,7 +84,10 @@ def demo_files(today: date | None = None, seed: int | None = None) -> dict[str, 
     tax_month = rng.randint(4, 9)
     # most of what's left each month goes to savings, so the balance drifts rather than piles up
     left = (salary + partner * partner_salary + kids * (255 - kita_fee) - rent - phone_fee - energy_base
-            - sum(fee for _, _, fee in streams) - car * (insurance + 150) - gym * gym_fee - 1250)
+            - sum(fee for _, _, fee in streams) - car * (insurance + 150) - gym * gym_fee - 1250 - kids * 250)
+    if left < 250:  # a demo household that runs into the red every month isn't much of a demo
+        salary += round(250 - left, -1)
+        left = 250
     saving = max(0, round(left * rng.uniform(0.75, 1.0), -1))
 
     def add(day: date, payee: str, purpose: str, amount: float, payer: str = us) -> None:

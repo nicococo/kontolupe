@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from .categorize import Rules
+from .i18n import category as shown, stored
 
 
 @dataclass
@@ -22,6 +23,7 @@ class Edits:
     merchants: dict[str, dict] = field(default_factory=dict)      # merchant -> {"name", "category"}
     transactions: dict[str, dict] = field(default_factory=dict)   # payment id -> {"category"}
     dismissed: list[str] = field(default_factory=list)            # anomalies you marked as fine
+    fire: dict = field(default_factory=dict)                      # the FIRE page's inputs: invested, withdrawal, return
 
     @classmethod
     def load(cls, path: Path | None) -> "Edits":
@@ -29,13 +31,13 @@ class Edits:
             return cls(path)
         raw = json.loads(path.read_text(encoding="utf-8") or "{}")
         return cls(path, raw.get("categories", []), raw.get("merchants", {}), raw.get("transactions", {}),
-                   raw.get("dismissed", []))
+                   raw.get("dismissed", []), raw.get("fire", {}))
 
     def save(self) -> None:
         if self.path is None:
             return
         payload = {"categories": self.categories, "merchants": self.merchants, "transactions": self.transactions,
-                   "dismissed": self.dismissed}
+                   "dismissed": self.dismissed, "fire": self.fire}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
@@ -44,7 +46,7 @@ class Edits:
         if category == rule_category:  # back to what the rules say: forget the override
             self.transactions.pop(tx_id, None)
         else:
-            self.transactions[tx_id] = {"category": category}
+            self.transactions[tx_id] = {"category": stored(category)}
 
     def set_merchant(self, merchant: str, *, name: str | None = None, category: str | None = None) -> None:
         entry = self.merchants.setdefault(merchant, {})
@@ -54,7 +56,7 @@ class Edits:
             else:
                 entry.pop("name", None)
         if category is not None:
-            entry["category"] = category
+            entry["category"] = stored(category)
         if not entry:
             self.merchants.pop(merchant, None)
 
@@ -86,14 +88,14 @@ def apply(data: pd.DataFrame, rules: Rules, edits: Edits) -> pd.DataFrame:
     for merchant, entry in edits.merchants.items():
         mask = data["merchant_key"] == merchant
         if "category" in entry:
-            data.loc[mask, "category"] = entry["category"]
+            data.loc[mask, "category"] = shown(entry["category"])
         if "name" in entry:
             data.loc[mask, "merchant"] = entry["name"]
     data["merchant_category"] = data["category"]
 
     for tx_id, entry in edits.transactions.items():
         if "category" in entry:
-            data.loc[data["id"] == tx_id, "category"] = entry["category"]
+            data.loc[data["id"] == tx_id, "category"] = shown(entry["category"])
 
     data["edited"] = data["category"] != data["rule_category"]
     data["kind"] = "spending"  # your own categories count as spending

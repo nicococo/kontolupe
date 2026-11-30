@@ -65,6 +65,7 @@ header[data-testid="stHeader"] { background: transparent; }
 .kb-fixed td { padding: .62rem .6rem .62rem 0; border-bottom: 1px solid var(--kb-grid); color: var(--kb-ink-2); vertical-align: baseline; }
 .kb-fixed td.name { color: var(--kb-ink); font-weight: 600; }
 .kb-fixed .num { text-align: right; padding-right: 1.6rem; }
+.kb-fixed tr.kb-mine td { color: var(--kb-ink); font-weight: 600; background: var(--kb-grid); }
 .kb-fixed tr.inactive td { opacity: .5; }
 .kb-flag { display: inline-block; margin-left: .5rem; font-size: .8rem; font-weight: 600; color: var(--kb-ink);
   border: 1px solid var(--kb-baseline); border-radius: 999px; padding: 0 .5rem; }

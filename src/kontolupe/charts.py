@@ -8,6 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from .analysis import Period, eur
+from .i18n import WEEKDAYS, d3, language, month, month_name, pct, t as _t, tn, weekday_day
 
 FONT = '"Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif'
 
@@ -84,13 +85,13 @@ def pace(now: pd.DataFrame, typical: pd.DataFrame | None, period: Period, t: Tok
         ))
         fig.add_trace(go.Scatter(
             x=typical["day"], y=typical["median"], mode="lines", line=dict(color=t.muted, width=2),
-            name="Typical", customdata=[eur(v) for v in typical["median"]],
-            hovertemplate="Typical by now: %{customdata}<extra></extra>",
+            name=_t("Typical"), customdata=[eur(v) for v in typical["median"]],
+            hovertemplate=_t("Typical by now: %{customdata}") + "<extra></extra>",
         ))
     fig.add_trace(go.Scatter(
         x=now["day"], y=now["spent"], mode="lines", line=dict(color=t.spending, width=2.5, shape="hv"),
-        name="Spent", customdata=[eur(v) for v in now["spent"]],
-        hovertemplate="%{x|%a %-d %b}<br><b>Spent so far: %{customdata}</b><extra></extra>",
+        name=_t("Spent"), customdata=[eur(v) for v in now["spent"]],
+        hovertemplate="%{x|" + d3("weekday_day") + "}<br><b>" + _t("Spent so far: %{customdata}") + "</b><extra></extra>",
     ))
     last = now.iloc[-1]
     fig.add_trace(go.Scatter(
@@ -102,7 +103,7 @@ def pace(now: pd.DataFrame, typical: pd.DataFrame | None, period: Period, t: Tok
     _layout(fig, t, 280, hovermode="x unified")
     fig.update_layout(margin=dict(l=4, r=72, t=8, b=4))
     fig.update_xaxes(range=[pd.Timestamp(period.start) - pd.Timedelta(hours=12), pd.Timestamp(period.end) + pd.Timedelta(hours=12)],
-                     showgrid=False, tickformat="%-d %b", showspikes=True, spikecolor=t.baseline,
+                     showgrid=False, tickformat=d3("day"), showspikes=True, spikecolor=t.baseline,
                      spikethickness=1, spikedash="solid", spikemode="across")
     fig.update_yaxes(rangemode="tozero")
     _euro_axis(fig)
@@ -131,8 +132,8 @@ def pnl(curve: pd.DataFrame, events: pd.DataFrame, t: Tokens) -> go.Figure:
     custom = list(zip([signed(v) for v in result], [eur(v) for v in curve["in"]], [eur(v) for v in curve["out"]]))
     fig.add_trace(go.Scatter(
         x=days, y=result, mode="lines", line=dict(color=t.ink, width=2, shape="hv"), customdata=custom,
-        hovertemplate="%{x|%a %-d %b}<br><b>Running result: %{customdata[0]}</b>"
-                      "<br>In: %{customdata[1]}  Out: %{customdata[2]}<extra></extra>",
+        hovertemplate="%{x|" + d3("weekday_day") + "}<br><b>" + _t("Running result: %{customdata[0]}") + "</b><br>"
+                      + _t("In: %{customdata[1]}  Out: %{customdata[2]}") + "<extra></extra>",
     ))
     fig.add_hline(y=0, line=dict(color=t.baseline, width=1))
 
@@ -164,7 +165,7 @@ def pnl(curve: pd.DataFrame, events: pd.DataFrame, t: Tokens) -> go.Figure:
     fig.update_layout(margin=dict(l=4, r=78, t=36, b=4))
     pad = pd.Timedelta(hours=12)
     fig.update_xaxes(range=[days.min() - pad, days.max() + pad], showgrid=False,
-                     tickformat="%-d %b" if len(days) > 7 else "%a %-d", showspikes=True,
+                     tickformat=d3("day") if len(days) > 7 else d3("weekday_short"), showspikes=True,
                      spikecolor=t.baseline, spikethickness=1, spikedash="solid", spikemode="across")
     span = max(result.max(), 0) - min(result.min(), 0) or 1.0
     fig.update_yaxes(range=[min(result.min(), 0) - span * 0.22, max(result.max(), 0) + span * 0.22])
@@ -181,14 +182,14 @@ def categories(cats: pd.DataFrame, t: Tokens, selected: str | None) -> go.Figure
     fig = go.Figure(go.Bar(
         x=cats["spent"], y=cats["category"], orientation="h", marker=dict(color=colors, cornerradius=4),
         text=[eur(v, 0) for v in cats["spent"]], textposition="outside", cliponaxis=False,
-        textfont=dict(color=t.ink, size=12), customdata=custom, name="This period",
-        hovertemplate="<b>%{y}</b><br>This period: %{customdata[0]}"
-                      + ("<br>Typical: %{customdata[1]}" if has_typical else "")
-                      + "<br>Previous: %{customdata[2]}<extra></extra>",
+        textfont=dict(color=t.ink, size=12), customdata=custom, name=_t("This period"),
+        hovertemplate="<b>%{y}</b><br>" + _t("This period: %{customdata[0]}")
+                      + ("<br>" + _t("Typical: %{customdata[1]}") if has_typical else "")
+                      + "<br>" + _t("Previous: %{customdata[2]}") + "<extra></extra>",
     ))
     if has_typical:
         fig.add_trace(go.Scatter(
-            x=cats["typical"], y=cats["category"], mode="markers", name="Typical",
+            x=cats["typical"], y=cats["category"], mode="markers", name=_t("Typical"),
             marker=dict(symbol="line-ns", size=18, line=dict(color=t.ink, width=2)), hoverinfo="skip",
         ))
     _layout(fig, t, 34 * len(cats) + 40, clickmode="event+select", dragmode=False, bargap=0.32)
@@ -208,7 +209,7 @@ def treemap(spend: pd.DataFrame, order: list[str], t: Tokens) -> go.Figure:
     labels = list(by_cat.index) + list(by_merchant["merchant"])
     parents = [""] * len(by_cat) + list(by_merchant["category"])
     values = list(by_cat.values) + list(by_merchant["sum"])
-    counts = [""] * len(by_cat) + [f"{n} payment{'s' * (n != 1)}" for n in by_merchant["count"]]
+    counts = [""] * len(by_cat) + [tn(int(n), "{n} payment", "{n} payments") for n in by_merchant["count"]]
     fills = [colors.get(c, OTHER) for c in by_cat.index] + [colors.get(c, OTHER) for c in by_merchant["category"]]
     fig = go.Figure(go.Treemap(
         ids=ids, labels=labels, parents=parents, values=values, branchvalues="total",
@@ -228,20 +229,20 @@ def daily(spend: pd.DataFrame, period: Period, t: Tokens) -> go.Figure:
     totals = frame.groupby("day")["value"].sum().reindex(days, fill_value=0.0)
     detail = frame.sort_values("value", ascending=False).groupby("day").apply(
         lambda g: "<br>".join(f"{m}  {eur(v)}" for m, v in zip(g["merchant"][:5], g["value"][:5]))
-        + (f"<br>+{len(g) - 5} more" if len(g) > 5 else ""),
+        + ("<br>" + _t("+{n} more", n=len(g) - 5) if len(g) > 5 else ""),
         include_groups=False,
-    ).reindex(days, fill_value="Nothing spent")
+    ).reindex(days, fill_value=_t("Nothing spent"))
     fig = go.Figure(go.Bar(
         x=days, y=totals.values, marker=dict(color=t.spending, cornerradius=4),
         customdata=list(zip([eur(v) for v in totals.values], detail.values)),
-        hovertemplate="<b>%{x|%a %-d %b}: %{customdata[0]}</b><br>%{customdata[1]}<extra></extra>",
+        hovertemplate="<b>%{x|" + d3("weekday_day") + "}: %{customdata[0]}</b><br>%{customdata[1]}<extra></extra>",
     ))
     if len(days) > 1 and totals.max() > 0:
         top = totals.idxmax()
         fig.add_annotation(x=top, y=totals[top], text=eur(totals[top], 0), showarrow=False, yshift=12,
                            font=dict(color=t.ink, size=12))
     _layout(fig, t, 240, bargap=0.18 if len(days) > 14 else 0.4)
-    fig.update_xaxes(showgrid=False, tickformat="%-d %b" if len(days) > 7 else "%a %-d")
+    fig.update_xaxes(showgrid=False, tickformat=d3("day") if len(days) > 7 else d3("weekday_short"))
     _euro_axis(fig)
     return fig
 
@@ -252,16 +253,16 @@ def monthly(months: pd.DataFrame, period: Period, t: Tokens) -> go.Figure:
     opacity = [1.0 if hit else 0.55 for hit in in_period]
     # a category axis keeps bars a sensible width however few months there are
     # labels must be unique, or Plotly merges e.g. two Novembers into one bar
-    x = [f"{m:%b}<br>’{m:%y}" for m in months["month"]]
+    x = [f"{month_name(m, short=True)}<br>’{m:%y}" for m in months["month"]]
     fig = go.Figure()
     fig.add_trace(go.Bar(
-        x=x, y=months["income"], name="Income", marker=dict(color=t.income, opacity=opacity, cornerradius=4),
-        customdata=[eur(v) for v in months["income"]], hovertemplate="Income: %{customdata}<extra></extra>",
+        x=x, y=months["income"], name=_t("Income"), marker=dict(color=t.income, opacity=opacity, cornerradius=4),
+        customdata=[eur(v) for v in months["income"]], hovertemplate=_t("Income: %{customdata}") + "<extra></extra>",
     ))
     fig.add_trace(go.Bar(
-        x=x, y=months["spending"], name="Spending", marker=dict(color=t.spending, opacity=opacity, cornerradius=4),
+        x=x, y=months["spending"], name=_t("Spending"), marker=dict(color=t.spending, opacity=opacity, cornerradius=4),
         customdata=list(zip([eur(v) for v in months["spending"]], [eur(v) for v in months["net"]])),
-        hovertemplate="Spending: %{customdata[0]}<br><b>Left over: %{customdata[1]}</b><extra></extra>",
+        hovertemplate=_t("Spending: %{customdata[0]}") + "<br><b>" + _t("Left over: %{customdata[1]}") + "</b><extra></extra>",
     ))
     _layout(fig, t, 300, barmode="group", bargroupgap=0.08, hovermode="x unified", showlegend=True,
             clickmode="event+select", dragmode=False,
@@ -289,11 +290,11 @@ def spread(months: pd.DataFrame, period: Period, t: Tokens) -> go.Figure:
             x=[i + o for o in offsets], y=rows["spending"], mode="markers",
             marker=dict(color=t.spending, size=[12 if f else 9 for f in focus], opacity=[1.0 if f else 0.7 for f in focus],
                         line=dict(color=[t.ink if f else t.page for f in focus], width=[2.5 if f else 1.5 for f in focus])),
-            customdata=[(f"{m:%B %Y}", eur(v, 0), m.date().isoformat()) for m, v in zip(rows["month"], rows["spending"])],
-            hovertemplate="%{customdata[0]}<br><b>Spent %{customdata[1]}</b><extra></extra>",
+            customdata=[(month(m), eur(v, 0), m.date().isoformat()) for m, v in zip(rows["month"], rows["spending"])],
+            hovertemplate="%{customdata[0]}<br><b>" + _t("Spent %{customdata[1]}") + "</b><extra></extra>",
         ))
         n = len(rows)
-        label = f"<b>{eur(rows['spending'].sum(), 0)}</b>" + (f"<br>in {n} month{'s' * (n != 1)}" if n < 12 else "")
+        label = f"<b>{eur(rows['spending'].sum(), 0)}</b>" + ("<br>" + tn(n, "in {n} month", "in {n} months") if n < 12 else "")
         fig.add_annotation(x=i, y=1, yref="paper", yanchor="bottom", text=label, showarrow=False,
                            font=dict(color=t.ink, size=12))
     _layout(fig, t, 300, clickmode="event+select", dragmode=False)
@@ -315,7 +316,7 @@ def anomalies(payments: pd.DataFrame, found: list, period: Period, t: Tokens) ->
         x=calm["date"], y=calm["amount"].abs(), mode="markers",
         marker=dict(color=t.baseline, size=7, line=dict(color=t.page, width=1)),
         customdata=list(zip(calm["merchant"], [eur(v) for v in calm["amount"]])),
-        hovertemplate="%{x|%-d %b}  %{customdata[0]}<br>%{customdata[1]}<extra></extra>",
+        hovertemplate="%{x|" + d3("day") + "}  %{customdata[0]}<br>%{customdata[1]}<extra></extra>",
     ))
     hits = rows[rows["id"].isin(flagged)]
     if len(hits):
@@ -337,7 +338,7 @@ def anomalies(payments: pd.DataFrame, found: list, period: Period, t: Tokens) ->
         ))
     _layout(fig, t, 300)
     fig.update_xaxes(range=[pd.Timestamp(period.start) - pd.Timedelta(hours=18), pd.Timestamp(period.end) + pd.Timedelta(hours=18)],
-                     showgrid=False, tickformat="%-d %b")
+                     showgrid=False, tickformat=d3("day"))
     ticks = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
     fig.update_yaxes(type="log", tickvals=ticks, ticktext=[eur(v, 0) for v in ticks])
     return fig
@@ -363,7 +364,7 @@ def balance(history: pd.DataFrame, period: Period, t: Tokens) -> go.Figure:
         fig.add_trace(go.Scatter(
             x=frame["date"], y=frame["balance"], mode="lines", name=account, line=dict(color=color, width=2),
             customdata=[eur(v) for v in frame["balance"]],
-            hovertemplate="%{x|%a %-d %b %Y}<br><b>%{customdata}</b><extra>" + account + "</extra>",
+            hovertemplate="%{x|" + d3("day_year") + "}<br><b>%{customdata}</b><extra>" + account + "</extra>",
         ))
         last = frame.iloc[-1]
         fig.add_annotation(x=last["date"], y=last["balance"], text=f"<b>{eur(last['balance'], 0)}</b>",
@@ -375,26 +376,46 @@ def balance(history: pd.DataFrame, period: Period, t: Tokens) -> go.Figure:
     _layout(fig, t, 300, hovermode="x unified", showlegend=several,
             legend=dict(orientation="h", x=0, y=1.14, font=dict(color=t.ink_2)))
     short = (history["date"].max() - history["date"].min()).days < 75 if len(history) else True
-    fig.update_xaxes(showgrid=False, tickformat="%-d %b" if short else "%b %Y")
+    fig.update_xaxes(showgrid=False, tickformat=d3("day") if short else d3("month_year"))
     _euro_axis(fig)
     return fig
 
 
 def heatmap(grid: pd.DataFrame, t: Tokens) -> go.Figure:
     pivot = grid.pivot(index="weekday", columns="week", values="spent")
-    labels = grid.assign(label=grid["date"].dt.strftime("%a %-d %b") + ": " + grid["spent"].map(eur))
+    labels = grid.assign(label=grid["date"].map(weekday_day) + ": " + grid["spent"].map(eur))
     text = labels.pivot(index="weekday", columns="week", values="label").fillna("").values
     spent_days = grid.loc[grid["spent"] > 0, "spent"]
     cap = float(spent_days.quantile(0.9)) if len(spent_days) else 1.0
     steps = len(t.heat) - 1
     fig = go.Figure(go.Heatmap(
-        z=pivot.values, x=pivot.columns, y=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        z=pivot.values, x=pivot.columns, y=WEEKDAYS[language()],
         colorscale=[[i / steps, c] for i, c in enumerate(t.heat)], zmin=0, zmax=cap,
         xgap=3, ygap=3, text=text, hovertemplate="%{text}<extra></extra>",
         colorbar=dict(thickness=10, len=0.9, outlinewidth=0, tickformat=",.0f", ticksuffix=" €",
                       tickfont=dict(color=t.muted, size=11)),
     ))
     _layout(fig, t, 250)
-    fig.update_xaxes(showgrid=False, tickformat="%-d %b", linecolor="rgba(0,0,0,0)")
+    fig.update_xaxes(showgrid=False, tickformat=d3("day"), linecolor="rgba(0,0,0,0)")
     fig.update_yaxes(showgrid=False, autorange="reversed", linecolor="rgba(0,0,0,0)")
+    return fig
+
+
+def savings_rate(per_month: pd.DataFrame, t: Tokens) -> go.Figure:
+    """The share of income left over, month by month, with the median across them as a line."""
+    rate = per_month["rate"].fillna(0.0)
+    x = [f"{month_name(m, short=True)}<br>’{m:%y}" for m in per_month["month"]]
+    fig = go.Figure(go.Bar(
+        x=x, y=rate, marker=dict(color=[t.income if r >= 0 else t.spending for r in rate], cornerradius=4),
+        customdata=list(zip([month(m) for m in per_month["month"]], [pct(r) for r in rate], [eur(v) for v in per_month["net"]])),
+        hovertemplate="%{customdata[0]}<br><b>" + _t("Savings rate: %{customdata[1]}") + "</b><br>"
+                      + _t("Left over: %{customdata[2]}") + "<extra></extra>",
+    ))
+    median = float(per_month["rate"].median()) if per_month["rate"].notna().any() else 0.0
+    fig.add_hline(y=median, line=dict(color=t.ink, width=1.5, dash="dot"))
+    fig.add_annotation(x=1, xref="paper", y=median, text=_t("median {rate}", rate=pct(median)), showarrow=False,
+                       xanchor="right", yshift=10, font=dict(color=t.ink, size=12))
+    _layout(fig, t, 260, bargap=0.3)
+    fig.update_xaxes(showgrid=False, type="category", tickangle=0)
+    fig.update_yaxes(tickformat=".0%", rangemode="tozero")
     return fig

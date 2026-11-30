@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .analysis import Period, eur, recurring, within
+from .i18n import day, day_number, pct, t, tn
 
 LABELS = {
     "overdraft": "Overdraft",
@@ -52,7 +53,7 @@ class Anomaly:
 
     @property
     def label(self) -> str:
-        return LABELS[self.kind]
+        return t(LABELS[self.kind])
 
 
 def detect(data: pd.DataFrame, period: Period, today: date, history: pd.DataFrame | None = None,
@@ -108,10 +109,11 @@ def _unusual_amount(data: pd.DataFrame, frame: pd.DataFrame) -> list[Anomaly]:
         # with a long history, only the top 2% count as unusual
         if len(past) >= 20 and ((past >= size).mean() >= 0.02 if z > 0 else (past <= size).mean() >= 0.02):
             continue
-        verb = "charged" if sign < 0 else "paid in"
+        text = ("**{merchant}** charged **{amount}** on {day}, usually around {usual}." if sign < 0 else
+                "**{merchant}** paid in **{amount}** on {day}, usually around {usual}.")
         out.append(Anomaly(f"amount:{row['id']}", "amount", row["date"].date(), row["merchant"], row["amount"],
-                           f"**{row['merchant']}** {verb} **{eur(size)}** on {row['date']:%-d %b}, "
-                           f"usually around {eur(median)}.", abs(size - median), row["id"], row["category"]))
+                           t(text, merchant=row["merchant"], amount=eur(size), day=day(row["date"]), usual=eur(median)),
+                           abs(size - median), row["id"], row["category"]))
     return out
 
 
@@ -132,12 +134,14 @@ def _large_for_category(data: pd.DataFrame, frame: pd.DataFrame) -> list[Anomaly
         if size <= max(float(peers.quantile(0.97)), 3 * float(peers.median()), 100.0):
             continue
         share = (peers < size).mean()
-        lead = (f"First payment to **{row['merchant']}**" if before.empty else
-                f"**{row['merchant']}**, paid {len(before)} time{'s' * (len(before) != 1)} before")
-        compare = (f"larger than any earlier {row['category']} payment" if share == 1 else
-                   f"more than {share:.0%} of your {row['category']} payments")
+        lead = (t("First payment to **{merchant}**", merchant=row["merchant"]) if before.empty else
+                tn(len(before), "**{merchant}**, paid {n} time before", "**{merchant}**, paid {n} times before",
+                   merchant=row["merchant"]))
+        compare = (t("larger than any earlier {category} payment", category=row["category"]) if share == 1 else
+                   t("more than {share} of your {category} payments", share=pct(share), category=row["category"]))
         out.append(Anomaly(f"large:{row['id']}", "large", row["date"].date(), row["merchant"], row["amount"],
-                           f"{lead}: **{eur(size)}** on {row['date']:%-d %b}, {compare}.",
+                           t("{lead}: **{amount}** on {day}, {compare}.", lead=lead, amount=eur(size),
+                             day=day(row["date"]), compare=compare),
                            size - float(peers.median()), row["id"], row["category"]))
     return out
 
@@ -159,11 +163,11 @@ def _charged_twice(data: pd.DataFrame, frame: pd.DataFrame) -> list[Anomaly]:
             continue  # it happens all the time with this merchant, e.g. two school fees on one day
         for idx, row in mine.iterrows():
             earlier = group.loc[:idx].iloc[-2]
-            days = f"on {row['date']:%-d %b}" if earlier["date"] == row["date"] else \
-                f"on {earlier['date']:%-d} and {row['date']:%-d %b}"
+            days = (t("on {day}", day=day(row["date"])) if earlier["date"] == row["date"] else
+                    t("on {first} and {second}", first=day_number(earlier["date"]), second=day(row["date"])))
             out.append(Anomaly(f"twice:{row['id']}", "twice", row["date"].date(), row["merchant"], amount,
-                               f"**{row['merchant']}** charged **{eur(-amount)}** twice, {days}.", -amount * 1.5, row["id"],
-                               row["category"]))
+                               t("**{merchant}** charged **{amount}** twice, {days}.", merchant=row["merchant"],
+                                 amount=eur(-amount), days=days), -amount * 1.5, row["id"], row["category"]))
     return out
 
 
@@ -175,7 +179,8 @@ def _bank_trouble(frame: pd.DataFrame) -> list[Anomaly]:
         if not meaning:
             continue
         out.append(Anomaly(f"bank:{row['id']}", "bank", row["date"].date(), row["merchant"], row["amount"],
-                           f"**{row['merchant']}**, **{eur(row['amount'])}** on {row['date']:%-d %b}, looks like {meaning}",
+                           t("**{merchant}**, **{amount}** on {day}, looks like {meaning}", merchant=row["merchant"],
+                             amount=eur(row["amount"]), day=day(row["date"]), meaning=t(meaning)),
                            max(abs(row["amount"]), 50.0), row["id"], row["category"]))
     return out
 
@@ -191,8 +196,9 @@ def _overdraft(history: pd.DataFrame | None, period: Period) -> list[Anomaly]:
             continue
         below = int((rows["balance"] < 0).sum())
         out.append(Anomaly(f"overdraft:{account}:{low['date']:%Y-%m-%d}", "overdraft", low["date"].date(), account,
-                           low["balance"], f"**{account}** went **{eur(-low['balance'])}** into overdraft on "
-                           f"{low['date']:%-d %b}, below zero on {below} day{'s' * (below != 1)}.",
+                           low["balance"], tn(below, "**{account}** went **{amount}** into overdraft on {day}, below zero on {n} day.",
+                                              "**{account}** went **{amount}** into overdraft on {day}, below zero on {n} days.",
+                                              account=account, amount=eur(-low["balance"]), day=day(low["date"])),
                            -low["balance"] * 2))
     return out
 
@@ -206,24 +212,28 @@ def _from_recurring(data: pd.DataFrame, period: Period, today: date) -> list[Ano
             expected = r.last_date + timedelta(days=round(r.period_days))
             due = expected + timedelta(days=max(4, round(r.period_days * 0.15)))
             if period.start <= due <= min(period.end, today):
-                text = (f"**{r.merchant}** usually pays **{eur(r.typical)}** {r.cadence}, last on {r.last_date:%-d %b}. "
-                        f"The one due around {expected:%-d %b} hasn't arrived." if income else
-                        f"**{r.merchant}** usually charges **{eur(r.typical)}** {r.cadence}. The one due around "
-                        f"{expected:%-d %b} hasn't come. Cancelled, or will it arrive late?")
+                text = (t("**{merchant}** usually pays **{amount}** {cadence}, last on {last}. "
+                          "The one due around {due} hasn't arrived.", merchant=r.merchant, amount=eur(r.typical),
+                          cadence=t(r.cadence), last=day(r.last_date), due=day(expected)) if income else
+                        t("**{merchant}** usually charges **{amount}** {cadence}. The one due around {due} hasn't come. "
+                          "Cancelled, or will it arrive late?", merchant=r.merchant, amount=eur(r.typical),
+                          cadence=t(r.cadence), due=day(expected)))
                 out.append(Anomaly(f"missing:{r.key}:{expected:%Y-%m-%d}", "missing", expected, r.merchant,
                                    r.typical if income else -r.typical, text, r.typical * (2 if income else 1)))
             if len(r.dates) >= 3 and period.start <= r.dates[2] <= period.end:
-                verb = "pays you" if income else "charges"
+                text = ("**{merchant}** now pays you **{amount}** {cadence}, since {since}. That's {yearly} a year." if income
+                        else "**{merchant}** now charges **{amount}** {cadence}, since {since}. That's {yearly} a year.")
                 out.append(Anomaly(f"new_recurring:{r.key}:{r.dates[0]:%Y-%m-%d}", "new_recurring", r.dates[2], r.merchant,
                                    r.typical if income else -r.typical,
-                                   f"**{r.merchant}** now {verb} **{eur(r.typical)}** {r.cadence}, since {r.dates[0]:%-d %b %Y}. "
-                                   f"That's {eur(r.yearly_cost, 0)} a year.", r.yearly_cost / 4))
+                                   t(text, merchant=r.merchant, amount=eur(r.typical), cadence=t(r.cadence),
+                                     since=day(r.dates[0], year=True), yearly=eur(r.yearly_cost, 0)), r.yearly_cost / 4))
             if not income and r.changed and period.start <= r.last_date <= period.end:
                 match = data[(data["merchant_key"] == r.key) & (data["date"].dt.date == r.last_date)]
-                direction = "up" if r.last > r.typical else "down"
+                text = ("**{merchant}** now charges **{last}**, up from {usual}. That's {yearly} a year." if r.last > r.typical
+                        else "**{merchant}** now charges **{last}**, down from {usual}. That's {yearly} a year.")
                 out.append(Anomaly(f"price:{r.key}:{r.last_date:%Y-%m-%d}", "price", r.last_date, r.merchant, -r.last,
-                                   f"**{r.merchant}** now charges **{eur(r.last)}**, {direction} from {eur(r.typical)}. "
-                                   f"That's {eur(abs(r.last - r.typical) * r.yearly_cost / r.typical, 0)} a year.",
+                                   t(text, merchant=r.merchant, last=eur(r.last), usual=eur(r.typical),
+                                     yearly=eur(abs(r.last - r.typical) * r.yearly_cost / r.typical, 0)),
                                    abs(r.last - r.typical) * r.yearly_cost / r.typical,
                                    match["id"].iloc[0] if len(match) else None))
     return out
@@ -241,8 +251,10 @@ def _category_spike(cats: pd.DataFrame | None, period: Period, found: list[Anoma
         if explained >= 0.7 * diff:
             continue
         ratio = c["spent"] / c["typical"]
-        how = f"{ratio - 1:.0%} above" if ratio < 3 else f"{ratio:.0f} times"
+        text = ("**{category}** came to **{spent}**, {how} above {typical} ({usual})." if ratio < 3 else
+                "**{category}** came to **{spent}**, {how} times {typical} ({usual}).")
         out.append(Anomaly(f"spike:{c['category']}:{period.start:%Y-%m-%d}:{period.key}", "spike", None, c["category"],
-                           -c["spent"], f"**{c['category']}** came to **{eur(c['spent'], 0)}**, "
-                           f"{how} a typical {period.noun} ({eur(c['typical'], 0)}).", diff, None, c["category"]))
+                           -c["spent"], t(text, category=c["category"], spent=eur(c["spent"], 0),
+                                          how=pct(ratio - 1) if ratio < 3 else f"{ratio:.0f}", typical=period.typical_phrase,
+                                          usual=eur(c["typical"], 0)), diff, None, c["category"]))
     return out

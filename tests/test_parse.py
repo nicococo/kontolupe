@@ -93,7 +93,7 @@ def test_older_dkb_exports_are_read_too(tmp_path: Path):
     assert statement.format == "DKB (before 2023)"
     assert statement.balance.amount == pytest.approx(1234.56)
     assert statement.balance.account == "DE00120300000000000009"
-    assert statement.balance.account_name == "Girokonto"
+    assert statement.balance.account_name == "DKB Girokonto"
     tibber, salary = statement.frame.iloc[0], statement.frame.iloc[1]
     assert (tibber.amount, tibber.counterparty, tibber.type) == (-57.30, "Tibber Deutschland GmbH", "Lastschrift")
     assert (salary.amount, salary.date) == (3100.0, date(2023, 1, 30))

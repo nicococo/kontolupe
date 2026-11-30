@@ -19,11 +19,32 @@ spending = [
 income = ["Salary", "Child benefit", "Refunds", "Other income"]
 
 # Categories left out of income and spending totals, e.g. moves between your own accounts.
-excluded = ["Transfers"]
+# Investments count as saved, not spent, which is what the FIRE page's savings rate expects.
+excluded = ["Transfers", "Investments"]
+
+[[rule]]
+category = "Investments"
+match = "trade republic|scalable capital|baader bank|flatex|smartbroker|justtrade|finanzen\\.net zero|traders place|onvista|consorsbank depot|comdirect depot|ing depot|wertpapier|depot|etf[- ]sparplan|fondssparplan|vanguard|quirion|weltsparen|growney|whitebox|bitpanda|coinbase|kraken"
 
 [[rule]]
 category = "Transfers"
 match = "umbuchung|übertrag|uebertrag|eigenes konto|sparplan|tagesgeld"
+
+# Money coming in, checked before the spending rules: a salary from a clinic is still a salary
+[[rule]]
+category = "Refunds"
+direction = "in"
+match = "erstattung|rückzahlung|rueckzahlung|finanzamt"
+
+[[rule]]
+category = "Child benefit"
+merchant = "Kindergeld"
+match = "familienkasse"
+
+[[rule]]
+category = "Salary"
+direction = "in"
+match = "gehalt|lohn|bezüge|salary"
 
 [[rule]]
 category = "Housing"
@@ -100,20 +121,5 @@ merchant = "Cash withdrawal"
 match = "bargeld|geldautomat|\\batm\\b"
 
 [[rule]]
-category = "Refunds"
-direction = "in"
-match = "erstattung|rückzahlung|rueckzahlung|finanzamt"
-
-[[rule]]
 category = "Fees & taxes"
 match = "finanzamt|gemeinde|rathaus|gebühr|kfz-steuer|bürgeramt"
-
-[[rule]]
-category = "Child benefit"
-merchant = "Kindergeld"
-match = "familienkasse"
-
-[[rule]]
-category = "Salary"
-direction = "in"
-match = "gehalt|lohn|bezüge|salary"

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from .i18n import category
+
 LEGAL_FORMS = re.compile(
     r"\b(gmbh|ag|se|kg|ab|b\.?\s?v\.?|e\.?\s?v\.?|s\.?\s?a\.?\s?r\.?\s?l\.?|s\.?c\.?a\.?|ltd|inc|mbh|& co\.?)(?=\W|$)",
     re.IGNORECASE,
@@ -32,22 +34,23 @@ class Rules:
 
 
 def load_rules(path: Path) -> Rules:
+    """The rules, with category and merchant names in the reader's language."""
     config = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     rules = [
         Rule(
-            category=r["category"],
+            category=category(r["category"]),
             pattern=re.compile(r["match"], re.IGNORECASE),
-            merchant=r.get("merchant"),
+            merchant=category(r["merchant"]) if r.get("merchant") else None,
             direction=r.get("direction"),
         )
         for r in config.get("rule", [])
     ]
-    spending = list(config.get("spending", []))
-    income = list(config.get("income", []))
-    for fallback, bucket in (("Uncategorised", spending), ("Other income", income)):
+    spending = [category(c) for c in config.get("spending", [])]
+    income = [category(c) for c in config.get("income", [])]
+    for fallback, bucket in ((category("Uncategorised"), spending), (category("Other income"), income)):
         if fallback not in bucket:
             bucket.append(fallback)
-    return Rules(spending, income, list(config.get("excluded", [])), rules)
+    return Rules(spending, income, [category(c) for c in config.get("excluded", [])], rules)
 
 
 def clean_merchant(name: str) -> str:
@@ -77,7 +80,7 @@ def categorize(data: pd.DataFrame, rules: Rules) -> pd.DataFrame:
             categories.append(hit.category)
             merchants.append(hit.merchant or clean_merchant(counterparty))
         else:
-            categories.append("Other income" if direction == "in" else "Uncategorised")
+            categories.append(category("Other income") if direction == "in" else category("Uncategorised"))
             merchants.append(clean_merchant(counterparty))
     data["category"] = categories
     data["merchant"] = merchants

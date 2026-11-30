@@ -1,0 +1,244 @@
+# Bank export layouts Kontolupe reads directly. Put a banks.toml in your data folder to add your own
+# (or to override one here with the same name): yours are tried first.
+#
+# A layout is recognised by its header row: every name in `detect` must be a column in it. When several
+# layouts match, the one with the most `detect` columns wins. Everything else is optional.
+#
+#   name, short          shown on the Import page; `short` also names accounts ("ING Girokonto"), "" for none
+#   delimiter, decimal   ";" and "," unless set
+#   date                 column(s): the first one holding a date is used
+#   amount               signed amount column; or `debit` and `credit` (Soll/Haben) columns; `fee` is subtracted
+#   counterparty         column(s), first non-empty wins; `counterparty_in` / `counterparty_out` are tried
+#                        first for money in / out
+#   purpose, type, iban, creditor_id, mandate, reference    column(s)
+#   *_pattern            a regular expression whose first group (or named group) pulls the value out of the
+#                        cell (counterparty_pattern, purpose_pattern) or out of the lines around the table
+#                        (account_pattern, account_name_pattern, balance_pattern with groups `amount` and
+#                        optionally `date`, balance_date_pattern)
+#   account, account_name, bank    column(s) with your own IBAN, the account's name, the bank's name;
+#                        without an account column, the first IBAN above the table is used
+#   balance_column       running balance after each booking
+#   status, pending      a status column, and a pattern that marks a booking as not yet booked
+#   skip                 {column = "pattern"}: leave out matching rows, e.g. declined card payments
+#   export               where to find the CSV export in the bank's online banking, shown on the Import page
+#   verified             false while no real export has been checked: please report what goes wrong
+
+[[bank]]
+name = "DKB"
+export = "Konto → Umsätze → Zeitraum wählen → Exportieren → CSV"
+detect = ["Buchungsdatum", "Zahlungspflichtige*r", "Zahlungsempfänger*in", "Betrag (€)"]
+date = "Buchungsdatum"
+amount = "Betrag (€)"
+counterparty_in = "Zahlungspflichtige*r"
+counterparty_out = "Zahlungsempfänger*in"
+purpose = "Verwendungszweck"
+type = "Umsatztyp"
+status = "Status"
+pending = "Vorgemerkt"
+iban = "IBAN"
+creditor_id = "Gläubiger-ID"
+mandate = "Mandatsreferenz"
+reference = "Kundenreferenz"
+account_name_pattern = '^"?([^";]+)"?;"?[A-Z]{2}\d{2}'
+balance_pattern = 'Kontostand vom (?P<date>[\d.]+):?"?;"?(?P<amount>[^";]+)'
+
+[[bank]]
+name = "DKB (before 2023)"
+short = "DKB"
+detect = ["Buchungstag", "Auftraggeber / Begünstigter", "Betrag (EUR)"]
+date = "Buchungstag"
+amount = "Betrag (EUR)"
+counterparty = "Auftraggeber / Begünstigter"
+purpose = "Verwendungszweck"
+type = "Buchungstext"
+iban = "Kontonummer"
+creditor_id = "Gläubiger-ID"
+mandate = "Mandatsreferenz"
+reference = "Kundenreferenz"
+account_name_pattern = 'Kontonummer:"?;"?[^/";]*/\s*([^";]+)'
+balance_pattern = 'Kontostand vom (?P<date>[\d.]+):?"?;"?(?P<amount>[^";]+)'
+
+[[bank]]
+name = "ING"
+export = "Internetbanking im Browser → Konto → Umsätze → Export → CSV"
+detect = ["Buchung", "Auftraggeber/Empfänger", "Verwendungszweck", "Betrag"]
+date = "Buchung"
+amount = "Betrag"
+counterparty = "Auftraggeber/Empfänger"
+purpose = "Verwendungszweck"
+type = "Buchungstext"
+account_name_pattern = '^Kontoname;([^;]+)'
+balance_pattern = '^Saldo;(?P<amount>[^;]+)'
+balance_date_pattern = 'Datei erstellt am: (\d\d\.\d\d\.\d{4})'
+
+[[bank]]
+name = "Sparkasse (CSV-CAMT)"
+export = "Umsätze → Exportieren → „Excel (CSV-CAMT V2)“"
+short = "Sparkasse"
+detect = ["Auftragskonto", "Buchungstag", "Beguenstigter/Zahlungspflichtiger", "Kontonummer/IBAN", "Betrag"]
+account = "Auftragskonto"
+date = "Buchungstag"
+amount = "Betrag"
+counterparty = "Beguenstigter/Zahlungspflichtiger"
+purpose = "Verwendungszweck"
+type = "Buchungstext"
+iban = "Kontonummer/IBAN"
+creditor_id = "Glaeubiger ID"
+mandate = "Mandatsreferenz"
+reference = "Kundenreferenz (End-to-End)"
+status = "Info"
+pending = "vorgemerkt"
+
+[[bank]]
+name = "Sparkasse (CSV-MT940)"
+short = "Sparkasse"
+detect = ["Auftragskonto", "Buchungstag", "Beguenstigter/Zahlungspflichtiger", "Kontonummer", "BLZ", "Betrag"]
+account = "Auftragskonto"
+date = "Buchungstag"
+amount = "Betrag"
+counterparty = "Beguenstigter/Zahlungspflichtiger"
+purpose = "Verwendungszweck"
+type = "Buchungstext"
+iban = "Kontonummer"
+status = "Info"
+pending = "vorgemerkt"
+
+[[bank]]
+name = "Volksbank, Raiffeisenbank, Sparda, PSD, GLS"
+export = "Umsätze → Export → CSV"
+short = "Volksbank"
+detect = ["IBAN Auftragskonto", "Buchungstag", "Betrag", "Saldo nach Buchung"]
+account = "IBAN Auftragskonto"
+account_name = "Bezeichnung Auftragskonto"
+bank = "Bankname Auftragskonto"
+date = "Buchungstag"
+amount = "Betrag"
+counterparty = "Name Zahlungsbeteiligter"
+purpose = "Verwendungszweck"
+type = "Buchungstext"
+iban = "IBAN Zahlungsbeteiligter"
+creditor_id = "Glaeubiger ID"
+mandate = "Mandatsreferenz"
+balance_column = "Saldo nach Buchung"
+
+[[bank]]
+name = "Deutsche Bank, Postbank, norisbank"
+export = "Umsätze → Export → CSV"
+short = ""  # the account line names it already ("Postbank Giro direkt")
+detect = ["Buchungstag", "Wert", "Umsatzart", "Begünstigter / Auftraggeber", "Soll", "Haben"]
+date = "Buchungstag"
+amount = "Betrag"
+debit = "Soll"
+credit = "Haben"
+counterparty = "Begünstigter / Auftraggeber"
+purpose = "Verwendungszweck"
+type = "Umsatzart"
+iban = ["IBAN / Kontonummer", "IBAN"]
+creditor_id = "Gläubiger ID"
+mandate = "Mandatsreferenz"
+reference = "Kundenreferenz"
+# the account line: name;Filial-/Kontonummer;IBAN (newer) or name;Filial-/Kontonummer;Kundennummer (older)
+account_name_pattern = '^([^;]+);\d{3} ?\d{7} ?\d{2};'
+account_pattern = '^[^;]+;(\d{3} ?\d{7} ?\d{2});'
+# "Letzter Kontostand" above the table is the opening balance; the closing one is below it
+balance_pattern = '^Kontostand;(?P<date>[\d.]+);+(?P<amount>-?[\d.,]+)'
+
+[[bank]]
+name = "Commerzbank"
+export = "Umsätze → Export → CSV"
+detect = ["Buchungstag", "Wertstellung", "Umsatzart", "Buchungstext", "Betrag"]
+account = ["IBAN Kontoinhaber", "IBAN Auftraggeberkonto"]
+date = "Buchungstag"
+amount = "Betrag"
+counterparty_in = "Sender"
+counterparty_out = "Empfänger"
+counterparty = "Buchungstext"
+purpose = ["Verwendungszweck", "Buchungstext"]
+type = "Umsatzart"
+
+[[bank]]
+name = "comdirect"
+export = "Konto & Karte → Umsätze → Zeitraum → Export (unten auf der Seite)"
+detect = ["Buchungstag", "Wertstellung (Valuta)", "Vorgang", "Buchungstext", "Umsatz in EUR"]
+verified = false
+date = ["Buchungstag", "Wertstellung (Valuta)"]
+amount = "Umsatz in EUR"
+type = "Vorgang"
+status = "Buchungstag"
+pending = "^offen$"
+counterparty = "Buchungstext"
+counterparty_pattern = '(?:Auftraggeber|Empfänger):\s*(.+?)(?:\s+(?:Kto/IBAN|Buchungstext):|$)'
+purpose = "Buchungstext"
+purpose_pattern = 'Buchungstext:\s*(.+?)(?:\s+Ref\.|$)'
+account_name_pattern = 'Umsätze ([^";]+)'
+balance_pattern = 'Neuer Kontostand"?;"?(?P<amount>[^";]+)'
+
+[[bank]]
+name = "N26"
+export = "Web-App → Downloads → Account activity → CSV"
+detect = ["Booking Date", "Partner Name", "Amount (EUR)"]
+delimiter = ","
+decimal = "."
+date = "Booking Date"
+amount = "Amount (EUR)"
+counterparty = "Partner Name"
+purpose = "Payment Reference"
+type = "Type"
+iban = "Partner Iban"
+account = "Account Name"
+account_name = "Account Name"
+
+[[bank]]
+name = "N26 (older layout)"
+short = "N26"
+detect = ["Date", "Payee", "Account number", "Transaction type", "Amount (EUR)"]
+delimiter = ","
+decimal = "."
+date = "Date"
+amount = "Amount (EUR)"
+counterparty = "Payee"
+purpose = "Payment reference"
+type = "Transaction type"
+iban = "Account number"
+
+[[bank]]
+name = "C24"
+detect = ["Transaktionstyp", "Buchungsdatum", "Zahlungsempfänger", "Betrag", "Kontonummer"]
+delimiter = ","
+date = "Buchungsdatum"
+amount = "Betrag"
+counterparty = "Zahlungsempfänger"
+purpose = ["Verwendungszweck", "Beschreibung"]
+type = "Transaktionstyp"
+iban = "IBAN"
+account = "Kontonummer"
+account_name = "Kontoname"
+
+[[bank]]
+name = "Revolut"
+export = "Konto → Kontoauszug → Excel/CSV"
+detect = ["Type", "Product", "Started Date", "Completed Date", "Description", "Amount", "State"]
+verified = false
+delimiter = ","
+decimal = "."
+date = ["Completed Date", "Started Date"]
+amount = "Amount"
+fee = "Fee"
+counterparty = "Description"
+type = "Type"
+status = "State"
+pending = "PENDING"
+skip = { State = "REVERTED|DECLINED|FAILED" }
+account = "Product"
+account_name = "Product"
+balance_column = "Balance"
+
+[[bank]]
+name = "Vivid"
+detect = ["Completed date", "Counterparty name", "Reference", "Payment amount"]
+delimiter = ","
+decimal = "."
+date = "Completed date"
+amount = "Payment amount"
+counterparty = "Counterparty name"
+purpose = "Reference"

@@ -1,7 +1,7 @@
 """Read bank CSV exports from a directory into one clean transactions table.
 
-Three layouts are read directly: DKB's current export, DKB's older export (before 2023) and
-Kontolupe CSV, a plain format any other bank's export can be turned into on the Import page.
+The layouts of many German banks are described in banks.toml and read directly. Kontolupe CSV is a
+plain format any other bank's export can be turned into on the Import page.
 """
 
 from __future__ import annotations
@@ -10,12 +10,15 @@ import csv
 import hashlib
 import io
 import re
+import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
+
+from .i18n import t
 
 COLUMNS = [
     "date", "amount", "counterparty", "purpose", "type", "status",
@@ -53,11 +56,13 @@ def parse_amount(text: str, decimal: str = ",") -> float:
 
 
 def parse_date(text: str) -> date:
-    for fmt in ("%d.%m.%y", "%d.%m.%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
-        try:
-            return datetime.strptime(text.strip(), fmt).date()
-        except ValueError:
-            continue
+    text = text.strip()
+    for candidate in (text, text.split(" ")[0]):  # "2026-11-03 14:02:11" is a date too
+        for fmt in ("%d.%m.%y", "%d.%m.%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+            try:
+                return datetime.strptime(candidate, fmt).date()
+            except ValueError:
+                continue
     raise ValueError(f"Unrecognised date: {text!r}")
 
 
@@ -70,36 +75,22 @@ def decode(raw: bytes) -> str:
     return raw.decode("latin-1")
 
 
-def read_statement(source: Path | bytes, name: str | None = None) -> Statement:
+def read_statement(source: Path | bytes, name: str | None = None, banks: list[Bank] | None = None) -> Statement:
     """Parse one export, whichever of the known layouts it uses."""
     name = name or Path(source).name
     text = decode(source if isinstance(source, bytes) else Path(source).read_bytes())
-    if text.lstrip("﻿").startswith(KONTOLUPE_MARK):
+    if text.lstrip("\ufeff").startswith(KONTOLUPE_MARK):
         return _read_kontolupe(text, name)
-    rows = list(csv.reader(io.StringIO(text), delimiter=";"))
-    for i, row in enumerate(rows):
-        if row and row[0] == "Buchungsdatum":
-            return _read_dkb(rows, i, name)
-        if row and row[0] == "Buchungstag" and "Auftraggeber / Begünstigter" in row:
-            return _read_dkb_old(rows, i, name)
-    raise ValueError(f"{name}: this layout isn't one Kontolupe knows yet. Add it on the Import page, "
-                     "where you can match up its columns once.")
+    found = find_bank(text, banks if banks is not None else BANKS)
+    if found is None:
+        raise ValueError(t("{name}: this layout isn't one Kontolupe knows yet. Add it on the Import page, "
+                           "where you can match up its columns once.", name=name))
+    return _read_with(found[0], found[1], found[2], name)
 
 
 def read_dkb(path: Path) -> tuple[pd.DataFrame, Balance | None]:
     statement = read_statement(path)
     return statement.frame, statement.balance
-
-
-def _table(rows: list[list[str]], header_at: int):
-    col = {name: idx for idx, name in enumerate(rows[header_at])}
-
-    def get(row: list[str], name: str) -> str:
-        idx = col.get(name)
-        return row[idx].strip() if idx is not None and idx < len(row) else ""
-
-    body = [r for r in rows[header_at + 1:] if r and any(cell.strip() for cell in r)]
-    return body, get
 
 
 def _record(**fields) -> dict:
@@ -108,52 +99,189 @@ def _record(**fields) -> dict:
     return {c: fields.get(c, "") for c in COLUMNS[:-1]}
 
 
-def _balance_line(rows: list[list[str]], header_at: int, account: str, account_name: str) -> Balance | None:
-    for row in rows[:header_at]:
-        if row and row[0].startswith("Kontostand vom") and len(row) > 1:
-            as_of = parse_date(row[0].removeprefix("Kontostand vom").strip(" :"))
-            return Balance(account, account_name, as_of, parse_amount(row[1]))
-    return None
+# --- bank templates: each layout described in banks.toml, read by the code below
+
+@dataclass
+class Bank:
+    name: str
+    detect: list[str]
+    spec: dict
+
+    @property
+    def short(self) -> str:
+        return self.spec.get("short", self.name)
+
+    @property
+    def verified(self) -> bool:
+        return self.spec.get("verified", True)
 
 
-def _read_dkb(rows: list[list[str]], header_at: int, name: str) -> Statement:
-    """DKB's export since 2023: account name and IBAN on the first line, then the table."""
-    account_name = rows[0][0].strip() if rows and rows[0] else Path(name).stem
-    iban = rows[0][1].strip() if rows and len(rows[0]) > 1 else ""
-    account = iban or Path(name).stem
-    body, get = _table(rows, header_at)
-    records = []
+def load_banks(*paths: Path) -> list[Bank]:
+    """Layouts from banks.toml files, earlier files first; a later layout with a known name is left out."""
+    banks: list[Bank] = []
+    for path in paths:
+        if not Path(path).exists():
+            continue
+        for spec in tomllib.loads(Path(path).read_text(encoding="utf-8")).get("bank", []):
+            if spec["name"] not in {b.name for b in banks}:
+                banks.append(Bank(spec["name"], [c.strip() for c in spec["detect"]], spec))
+    return banks
+
+
+BANKS = load_banks(Path(__file__).with_name("banks.toml"))
+IBAN = re.compile(r"\b([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?)\b")
+
+
+def find_bank(text: str, banks: list[Bank]) -> tuple[Bank, list[list[str]], int] | None:
+    """The layout whose header row is in the file (the most specific, if several are), its rows and header row."""
+    parsed: dict[str, list[list[str]]] = {}
+    best = None
+    for bank in banks:
+        delimiter = bank.spec.get("delimiter", ";")
+        if delimiter not in parsed:
+            parsed[delimiter] = list(csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter=delimiter))
+        rows = parsed[delimiter]
+        for i, row in enumerate(rows[:40]):
+            if set(bank.detect) <= {cell.strip() for cell in row}:
+                if best is None or len(bank.detect) > len(best[0].detect):
+                    best = (bank, rows, i)
+                break
+    return best
+
+
+def _columns(spec: dict, key: str) -> list[str]:
+    value = spec.get(key, [])
+    return [value] if isinstance(value, str) else list(value)
+
+
+def _search(pattern: str | None, lines: list[str]) -> re.Match | None:
+    if not pattern:
+        return None
+    regex = re.compile(pattern)
+    return next((m for line in lines if (m := regex.search(line))), None)
+
+
+def _group(match: re.Match | None, name: str | None = None) -> str:
+    if match is None:
+        return ""
+    if name:
+        return (match.groupdict().get(name) or "").strip()
+    return (match.group(1) if match.groups() else match.group(0)).strip()
+
+
+def _read_with(bank: Bank, rows: list[list[str]], header_at: int, name: str) -> Statement:
+    spec = bank.spec
+    header = [cell.strip() for cell in rows[header_at]]
+    index = {col: i for i, col in reversed(list(enumerate(header)))}  # the first of two equal names
+    decimal = spec.get("decimal", ",")
+
+    def first(row: list[str], key: str) -> str:
+        """The first non-empty value among the columns named under `key`."""
+        for col in _columns(spec, key):
+            i = index.get(col)
+            if i is not None and i < len(row) and row[i].strip():
+                return row[i].strip()
+        return ""
+
+    def pulled(row: list[str], key: str) -> str:
+        value = first(row, key)
+        match = re.search(spec[f"{key}_pattern"], value) if value and spec.get(f"{key}_pattern") else None
+        return _group(match) if match else value
+
+    # the table runs from the header to the first empty row; what's around it holds account and balance
+    body, end = [], len(rows)
+    for j, row in enumerate(rows[header_at + 1:], header_at + 1):
+        if not any(cell.strip() for cell in row):
+            if body:
+                end = j
+                break
+            continue
+        body.append(row)
+    lines = [";".join(r) for r in rows[:header_at]]
+    around = lines + [";".join(r) for r in rows[end:]]  # plus rows in the table that aren't bookings, below
+
+    account_name = (first(body[0], "account_name") if body and spec.get("account_name") else "") \
+        or _group(_search(spec.get("account_name_pattern"), lines)) or ""
+    bank_name = (first(body[0], "bank") if body and spec.get("bank") else "") or bank.short
+    # "ING Girokonto", but not "GLS Gemeinschaftsbank eG GLS Konto": the bank's name once is enough
+    words = {w for w in re.findall(r"[a-zäöü0-9]+", bank_name.lower()) if len(w) >= 2} - {"bank", "eg", "ag", "se"}
+    if not account_name:
+        account_name = bank_name or bank.name
+    elif bank_name and not any(w in account_name.lower() for w in words):
+        account_name = f"{bank_name} {account_name}"
+
+    def own_account(row: list[str]) -> str:
+        value = first(row, "account") if spec.get("account") else ""
+        if not value:
+            iban = next((m.group(1) for line in lines if (m := IBAN.search(line))), "")
+            value = iban or _group(_search(spec.get("account_pattern"), lines))
+        compact = value.replace(" ", "")
+        if IBAN.fullmatch(compact) and 15 <= len(compact) <= 34:
+            return compact
+        return f"{bank.short or bank.name}:{value or account_name}"
+
+    skip = {col: re.compile(pattern) for col, pattern in spec.get("skip", {}).items()}
+    pending = re.compile(spec["pending"], re.IGNORECASE) if spec.get("pending") else None
+    records, balances = [], []
     for row in body:
-        amount = parse_amount(get(row, "Betrag (€)"))
+        if len(row) < len(header) // 2:  # a note or a balance line below the table
+            around.append(";".join(row))
+            continue
+        if any(skip_re.search(row[index[col]]) for col, skip_re in skip.items() if index.get(col, len(row)) < len(row)):
+            continue
+        day = None
+        for col in _columns(spec, "date"):
+            i = index.get(col)
+            if i is not None and i < len(row) and row[i].strip():
+                try:
+                    day = parse_date(row[i])
+                    break
+                except ValueError:
+                    continue
+        if day is None:  # a footer such as "Kontostand;31.3.2024;…", or a row without any date
+            around.append(";".join(row))
+            continue
+        amount_text = first(row, "amount")
+        if amount_text:
+            amount = parse_amount(amount_text, decimal)
+        else:
+            amount = parse_amount(first(row, "credit"), decimal) - abs(parse_amount(first(row, "debit"), decimal))
+        if spec.get("fee"):
+            amount -= abs(parse_amount(first(row, "fee"), decimal))
+        if amount == 0:
+            continue
         # the counterparty is whoever is on the other side of the booking
-        counterparty = get(row, "Zahlungspflichtige*r") if amount >= 0 else get(row, "Zahlungsempfänger*in")
+        counterparty = first(row, "counterparty_in" if amount >= 0 else "counterparty_out") or pulled(row, "counterparty")
+        status = "Vorgemerkt" if pending and pending.search(first(row, "status")) else "Gebucht"
+        account = own_account(row)
         records.append(_record(
-            date=parse_date(get(row, "Buchungsdatum")), amount=amount, counterparty=counterparty,
-            purpose=get(row, "Verwendungszweck"), type=get(row, "Umsatztyp"), status=get(row, "Status"),
-            account=account, account_name=account_name, iban=get(row, "IBAN"),
-            creditor_id=get(row, "Gläubiger-ID"), mandate=get(row, "Mandatsreferenz"),
-            reference=get(row, "Kundenreferenz"), source=name,
+            date=day, amount=round(amount, 2), counterparty=counterparty, purpose=pulled(row, "purpose"),
+            type=first(row, "type"), status=status, account=account, account_name=account_name,
+            iban=first(row, "iban"), creditor_id=first(row, "creditor_id"), mandate=first(row, "mandate"),
+            reference=first(row, "reference"), source=name,
         ))
+        if spec.get("balance_column") and first(row, "balance_column") and status == "Gebucht":
+            balances.append((day, parse_amount(first(row, "balance_column"), decimal)))
     frame = pd.DataFrame.from_records(records, columns=COLUMNS[:-1])
-    return Statement(frame, _balance_line(rows, header_at, account, account_name), "DKB")
+    return Statement(frame, _balance(spec, around, frame, balances, decimal), bank.name)
 
 
-def _read_dkb_old(rows: list[list[str]], header_at: int, name: str) -> Statement:
-    """DKB's export before 2023: '"Kontonummer:";"DE.. / Girokonto"' on top, cp1252, other column names."""
-    label = rows[0][1].strip() if rows and len(rows[0]) > 1 else Path(name).stem
-    iban, _, account_name = label.partition(" / ")
-    account = iban.replace(" ", "") or Path(name).stem
-    account_name = account_name.strip() or "Girokonto"
-    body, get = _table(rows, header_at)
-    records = [_record(
-        date=parse_date(get(row, "Buchungstag")), amount=parse_amount(get(row, "Betrag (EUR)")),
-        counterparty=get(row, "Auftraggeber / Begünstigter"), purpose=get(row, "Verwendungszweck"),
-        type=get(row, "Buchungstext"), status="Gebucht", account=account, account_name=account_name,
-        iban=get(row, "Kontonummer"), creditor_id=get(row, "Gläubiger-ID"), mandate=get(row, "Mandatsreferenz"),
-        reference=get(row, "Kundenreferenz"), source=name,
-    ) for row in body]
-    frame = pd.DataFrame.from_records(records, columns=COLUMNS[:-1])
-    return Statement(frame, _balance_line(rows, header_at, account, account_name), "DKB (before 2023)")
+def _balance(spec: dict, around: list[str], frame: pd.DataFrame, running: list[tuple[date, float]],
+             decimal: str) -> Balance | None:
+    """The balance as of the export: from a line around the table, or the running balance after the latest booking."""
+    if frame.empty:
+        return None
+    account, account_name = frame["account"].iloc[0], frame["account_name"].iloc[0]
+    found = _search(spec.get("balance_pattern"), around)
+    if found:
+        when = _group(found, "date") or _group(_search(spec.get("balance_date_pattern"), around))
+        as_of = parse_date(when) if when else max(frame["date"])
+        return Balance(account, account_name, as_of, parse_amount(_group(found, "amount"), decimal))
+    if running:
+        # exports list the newest booking first or last; within its day, it's the one at that end
+        newest = running[0] if running[0][0] >= running[-1][0] else running[-1]
+        return Balance(account, account_name, newest[0], newest[1])
+    return None
 
 
 def _read_kontolupe(text: str, name: str) -> Statement:
@@ -227,7 +355,7 @@ def sniff(text: str) -> Guess:
             header = next(i for i, r in enumerate(rows) if len(r) == width)
             best = (score, delimiter, header, rows)
     if best is None:
-        raise ValueError("No table found: the file needs at least three columns.")
+        raise ValueError(t("No table found: the file needs at least three columns."))
     _, delimiter, header, rows = best
     width = len(rows[header])
     body = [r for r in rows[header + 1:] if len(r) == width and any(c.strip() for c in r)]
@@ -268,12 +396,13 @@ def with_keys(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def load_directory(directory: Path) -> tuple[pd.DataFrame, list[Balance], list[str]]:
+def load_directory(directory: Path, banks: list[Bank] | None = None) -> tuple[pd.DataFrame, list[Balance], list[str]]:
     """Load every CSV in a directory, de-duplicating rows shared by overlapping exports."""
-    return load_files((path.name, path) for path in sorted(Path(directory).glob("*.csv")))
+    return load_files(((path.name, path) for path in sorted(Path(directory).glob("*.csv"))), banks)
 
 
-def load_files(files: Iterable[tuple[str, Path | bytes]]) -> tuple[pd.DataFrame, list[Balance], list[str]]:
+def load_files(files: Iterable[tuple[str, Path | bytes]],
+               banks: list[Bank] | None = None) -> tuple[pd.DataFrame, list[Balance], list[str]]:
     """Load exports given as (name, file or contents), de-duplicating rows shared by overlapping exports.
 
     Identical rows can be genuine (two equal purchases on one day), so a row is kept
@@ -282,7 +411,7 @@ def load_files(files: Iterable[tuple[str, Path | bytes]]) -> tuple[pd.DataFrame,
     frames, balances, problems = [], [], []
     for name, source in files:
         try:
-            statement = read_statement(source, name)
+            statement = read_statement(source, name, banks)
         except Exception as exc:  # one bad file shouldn't hide the rest
             problems.append(str(exc) if str(exc).startswith(name) else f"{name}: {exc}")
             continue
@@ -313,9 +442,9 @@ def _copied_between_accounts(data: pd.DataFrame) -> list[str]:
     if shared.empty:
         return []
     files = sorted(shared["source"].unique())
-    return [f"{len(shared.drop_duplicates(subset=same))} transactions appear in more than one account "
-            f"({', '.join(files)}). If one of these files is a copy of another, remove it; "
-            "otherwise balances and totals count those payments twice."]
+    return [t("{n} transactions appear in more than one account ({files}). If one of these files is a copy of another, "
+              "remove it; otherwise balances and totals count those payments twice.",
+              n=len(shared.drop_duplicates(subset=same)), files=", ".join(files))]
 
 
 def latest_balances(balances: list[Balance]) -> dict[str, Balance]:

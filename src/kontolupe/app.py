@@ -21,13 +21,32 @@ from kontolupe import charts as C
 from kontolupe.anomalies import detect
 from kontolupe.categorize import categorize, load_rules
 from kontolupe.edits import Edits, all_categories, apply
-from kontolupe.parse import (Balance, Mapping, latest_balances, load_directory, load_files, map_columns, read_statement, sniff,
-                             to_kontolupe_csv, with_keys)
+from kontolupe.i18n import (LANGUAGES, category, day, language, month, month_name, month_short, number, pct, set_language,
+                            span, t, tn)
+from kontolupe.parse import (Balance, Bank, Mapping, latest_balances, load_banks, load_directory, load_files, map_columns,
+                             read_statement, sniff, to_kontolupe_csv, with_keys)
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_RULES = HERE / "rules.toml"
+BANKS_FILE = HERE / "banks.toml"
 
 st.set_page_config(page_title="Kontolupe", page_icon="🔍", layout="wide", initial_sidebar_state="auto")
+
+
+def first_language() -> str:
+    """?lang=de in the link, else the browser's language."""
+    asked = st.query_params.get("lang")
+    if asked in LANGUAGES:
+        return asked
+    return "de" if str(getattr(st.context, "locale", "") or "").lower().startswith("de") else "en"
+
+
+# set before anything is read: category names come out of the rules in the reader's language. Kept apart from the
+# switch's own state, which Streamlit forgets on a run that doesn't draw it, e.g. right after a page switch
+st.session_state.setdefault("language", first_language())
+set_language(st.session_state["language"])
+if st.query_params.get("lang") != language():  # in the link too, so a shared or reloaded page keeps it
+    st.query_params["lang"] = language()
 
 
 def data_dir() -> Path | None:
@@ -54,15 +73,22 @@ def rules_file(directory: Path) -> Path:
     return own if own.exists() else DEFAULT_RULES
 
 
+def bank_layouts(directory: Path | None) -> list[Bank]:
+    """The layouts in banks.toml, after your own from the data folder, if you made one."""
+    return load_banks(*([directory / "banks.toml"] if directory else []), BANKS_FILE)
+
+
 def signature(directory: Path) -> tuple:
     files = sorted(directory.glob("*.csv"))
-    return tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files) + (rules_file(directory).stat().st_mtime_ns,)
+    own = directory / "banks.toml"
+    return (tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+            + (rules_file(directory).stat().st_mtime_ns, own.stat().st_mtime_ns if own.exists() else 0))
 
 
 @st.cache_data(show_spinner=False)
-def load(directory: str, files: tuple):
-    """Cached per folder and per state of its files: a new or changed export loads afresh."""
-    return prepare(load_directory(Path(directory)), rules_file(Path(directory)))
+def load(directory: str, files: tuple, lang: str):
+    """Cached per folder, per state of its files and per language: a new or changed export loads afresh."""
+    return prepare(load_directory(Path(directory), bank_layouts(Path(directory))), rules_file(Path(directory)))
 
 
 def prepare(loaded: tuple, rules_path: Path):
@@ -78,13 +104,13 @@ def tokens() -> C.Tokens:
     return C.DARK if theme == "dark" else C.LIGHT
 
 
-def inject_style(t: C.Tokens) -> None:
-    dark = t is C.DARK
+def inject_style(ink: C.Tokens) -> None:
+    dark = ink is C.DARK
     css = (HERE / "style.css").read_text()
     variables = f"""
     :root {{
-      --kb-page: {t.page}; --kb-ink: {t.ink}; --kb-ink-2: {t.ink_2}; --kb-muted: {t.muted};
-      --kb-grid: {t.grid}; --kb-baseline: {t.baseline};
+      --kb-page: {ink.page}; --kb-ink: {ink.ink}; --kb-ink-2: {ink.ink_2}; --kb-muted: {ink.muted};
+      --kb-grid: {ink.grid}; --kb-baseline: {ink.baseline};
       --kb-income-text: {"#6aa6ee" if dark else "#1f63b8"}; --kb-spending-text: {"#ef8456" if dark else "#c4501f"};
     }}"""
     st.html(f"<style>{variables}\n{css}</style>")
@@ -94,36 +120,35 @@ def bold(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
 
 
-def pct(change: float) -> str:
-    return f"{abs(change):.0%}"
-
-
 def lead_in(period: A.Period) -> str:
     return {
-        "last_month": f"In {period.title}", "last_week": "Last week", "d30": "Over the last 30 days",
-        "d7": "Over the last 7 days", "this_month": "So far this month", "this_week": "So far this week",
-        "month": f"In {period.title}",
-    }.get(period.key, f"From {period.start:%-d %b} to {period.end:%-d %b}")
+        "last_month": t("In {month}", month=period.title), "last_week": t("Last week"), "d30": t("Over the last 30 days"),
+        "d7": t("Over the last 7 days"), "this_month": t("So far this month"), "this_week": t("So far this week"),
+        "month": t("In {month}", month=period.title),
+    }.get(period.key, t("From {start} to {end}", start=day(period.start), end=day(period.end)))
 
 
 def hero(period: A.Period, now: A.Totals, typical: A.Totals | None, previous: A.Totals, has_previous: bool) -> str:
     spent = f'<span class="out">{A.eur(now.spending, 0)}</span>'
     income = f'<span class="in">{A.eur(now.income, 0)}</span>'
-    headline = f"{lead_in(period)} you spent {spent}" + (f" and took in {income}." if now.income > 0 else ".")
+    headline = (t("{lead_in} you spent {spent} and took in {income}.", lead_in=lead_in(period), spent=spent, income=income)
+                if now.income > 0 else t("{lead_in} you spent {spent}.", lead_in=lead_in(period), spent=spent))
 
-    compare, basis = (typical, f"a typical {period.noun}") if typical else (previous, f"the {period.noun} before")
+    compare, basis = (typical, period.typical_phrase) if typical else (previous, period.before_phrase)
     sentences = []
     if (typical or has_previous) and compare.spending > 0:
         change = now.spending / compare.spending - 1
         if abs(change) < 0.03:
-            sentences.append(f"That's about the same as {basis}.")
+            sentences.append(t("That's about the same as {basis}.", basis=basis))
+        elif change > 0:
+            sentences.append(t("That's {change} more than {basis}.", change=pct(change), basis=basis))
         else:
-            sentences.append(f"That's {pct(change)} {'more' if change > 0 else 'less'} than {basis}.")
+            sentences.append(t("That's {change} less than {basis}.", change=pct(-change), basis=basis))
     if now.income > 0:
         if now.net >= 0:
-            sentences.append(f"{A.eur(now.net, 0)} was left over, {now.savings_rate:.0%} of what came in.")
+            sentences.append(t("{net} was left over, {rate} of what came in.", net=A.eur(now.net, 0), rate=pct(now.savings_rate)))
         else:
-            sentences.append(f"{A.eur(-now.net, 0)} more went out than came in.")
+            sentences.append(t("{net} more went out than came in.", net=A.eur(-now.net, 0)))
     return headline, " ".join(sentences)
 
 
@@ -132,15 +157,16 @@ def figure(label: str, value: str, delta: str = "") -> str:
             f'<div class="delta">{delta or "&nbsp;"}</div></div>')
 
 
-def delta_text(now: float, before: float, noun: str) -> str:
+def delta_text(now: float, before: float, previous: str) -> str:
+    """The change under a figure; `previous` is e.g. 'previous month'."""
     if before <= 0:
         return ""
     if now == 0:
-        return f"none, vs. {A.eur(before, 0)} the previous {noun}"
+        return t("none, vs. {amount} in the {previous}", amount=A.eur(before, 0), previous=previous)
     change = now / before - 1
     if abs(change) < 0.005:
-        return f"same as previous {noun}"
-    return f"{'▲' if change > 0 else '▼'} {pct(change)} vs. previous {noun}"
+        return t("same as {previous}", previous=previous)
+    return t("{arrow} {change} vs. {previous}", arrow="▲" if change > 0 else "▼", change=pct(abs(change)), previous=previous)
 
 
 # ---------------------------------------------------------------- page
@@ -153,8 +179,8 @@ def heading(title: str, sub: str = "", when: str | None = None) -> None:
 
 
 def period_line() -> str:
-    span = f"{period.start:%-d %b} – {period.end:%-d %b %Y}"
-    return span if period.key in ("last_month", "month", "custom") else f"{period.title}, {span}"
+    dates = span(period.start, period.end)
+    return dates if period.key in ("last_month", "month", "custom") else f"{period.title}, {dates}"
 
 
 def tabs(labels: list[str], key: str) -> list:
@@ -182,17 +208,18 @@ def out(value: float) -> str:
     return f'<span class="out">{A.eur(value, 0)}</span>'
 
 
-t = tokens()
-inject_style(t)
+ink = tokens()
+inject_style(ink)
 directory = data_dir()
 ONLINE = directory is None
-ONLINE_NOTE = ("In this online version, files you add and changes you make stay in this session's memory on the "
-               "server only. Nothing is written to disk, nothing is shared with other visitors, and it's all gone "
-               "when you close or reload the tab. To keep your data on your own computer, "
-               '<a href="https://github.com/nicococo/kontolupe" target="_blank">run Kontolupe there</a>.')
+banks = bank_layouts(directory)
+ONLINE_NOTE = t("In this online version, files you add and changes you make stay in this session's memory on the "
+                "server only. Nothing is written to disk, nothing is shared with other visitors, and it's all gone "
+                "when you close or reload the tab. To keep your data on your own computer, "
+                '<a href="https://github.com/nicococo/kontolupe" target="_blank">run Kontolupe there</a>.')
 if ONLINE:  # per session, and not in st.cache_data, which every session shares
     session_files: dict[str, bytes] = st.session_state.setdefault("files", {})
-    state = tuple((name, hash(content)) for name, content in session_files.items())
+    state = (language(), *((name, hash(content)) for name, content in session_files.items()))
     if st.session_state.get("loaded_state") != state:
         st.session_state["loaded"] = prepare(load_files(sorted(session_files.items())), DEFAULT_RULES)
         st.session_state["loaded_state"] = state
@@ -201,9 +228,9 @@ if ONLINE:  # per session, and not in st.cache_data, which every session shares
     file_count = len(session_files)
 else:
     directory.mkdir(parents=True, exist_ok=True)
-    data, balances, problems, rules = load(str(directory), signature(directory))
+    data, balances, problems, rules = load(str(directory), signature(directory), language())
     edits = Edits.load(directory / "edits.json")
-    file_count = len(signature(directory)) - 1
+    file_count = len(list(directory.glob("*.csv")))
 if len(data):
     data = apply(data, rules, edits)
 spending_order = rules.spending + [c for c in edits.categories if c not in rules.spending]
@@ -220,33 +247,38 @@ def overview() -> None:
         headline, sub = hero(period, now, typical, previous, has_previous)
         first_day = A.history_start(data)
         if period.start < first_day <= period.end:
-            sub += f" Your exports start on {first_day:%-d %b}, so this only covers part of the period."
+            sub += " " + t("Your exports start on {day}, so this only covers part of the period.", day=day(first_day))
         st.html(f'<p class="kb-when">{html.escape(period_line())}</p>'
                 f'<h1 class="kb-hero">{headline}</h1><p class="kb-sub">{html.escape(sub)}</p>')
         end_balance = history[history["date"].dt.date <= period.end].groupby("account")["balance"].last().sum() if len(history) else None
-        noun = period.noun.split()[0] if period.key not in ("d30", "d7") else "period"
+        before = period.previous_phrase
         figs = [
-            figure("Spent", A.eur(now.spending, 0), delta_text(now.spending, previous.spending, noun) if has_previous else ""),
-            figure("Came in", A.eur(now.income, 0), delta_text(now.income, previous.income, noun) if has_previous else ""),
-            figure("Left over", A.eur(now.net, 0), f"{now.savings_rate:.0%} of income" if now.net >= 0 and now.savings_rate is not None else ""),
-            figure(f"Balance on {min(period.end, today):%-d %b}", A.eur(end_balance, 0) if end_balance is not None else "–",
-                   f"{len(balances)} account{'s' * (len(balances) != 1)}"),
+            figure(t("Spent"), A.eur(now.spending, 0), delta_text(now.spending, previous.spending, before) if has_previous else ""),
+            figure(t("Came in"), A.eur(now.income, 0), delta_text(now.income, previous.income, before) if has_previous else ""),
+            figure(t("Left over"), A.eur(now.net, 0),
+                   t("{rate} of income", rate=pct(now.savings_rate)) if now.net >= 0 and now.savings_rate is not None else ""),
+            figure(t("Balance on {day}", day=day(min(period.end, today))), A.eur(end_balance, 0) if end_balance is not None else "–",
+                   tn(len(balances), "{n} account", "{n} accounts")),
         ]
         st.html(f'<div class="kb-figures">{"".join(figs)}</div>')
 
     with right:
-        st.html('<p class="kb-when">Running result: everything in minus everything out</p>'
-                f'<span class="kb-key"><i class="bar" style="background:{C._rgba(t.income, 0.45)}"></i>Ahead</span>'
-                f'<span class="kb-key"><i class="bar" style="background:{C._rgba(t.spending, 0.45)}"></i>Behind</span>')
-        st.plotly_chart(C.pnl(A.pnl(data, period), A.pnl_events(data, period), t), config=C.CONFIG, width="stretch")
+        st.html(f'<p class="kb-when">{t("Running result: everything in minus everything out")}</p>'
+                f'<span class="kb-key"><i class="bar" style="background:{C._rgba(ink.income, 0.45)}"></i>{t("Ahead")}</span>'
+                f'<span class="kb-key"><i class="bar" style="background:{C._rgba(ink.spending, 0.45)}"></i>{t("Behind")}</span>')
+        st.plotly_chart(C.pnl(A.pnl(data, period), A.pnl_events(data, period), ink), config=C.CONFIG, width="stretch")
         cushion = A.buffer(data, today)
         if cushion:
             need = A.lowest_point(data, period)
-            this = (f" {period.title if period.key in ('last_month', 'month') else 'This period'} needed **{A.eur(need, 0)}**."
+            this = (" " + t("{period} needed **{amount}**.", amount=A.eur(need, 0),
+                            period=period.title if period.key in ("last_month", "month") else t("This period"))
                     if period.start >= A.history_start(data) else "")
-            text = (f"To never drop below zero, the median month needed **{A.eur(cushion.median, 0)}** in the account "
-                    f"at its start, the worst one ({cushion.worst:%B %Y}) **{A.eur(cushion.max, 0)}**, "
-                    f"across {len(cushion.needs)} full month{'s' * (len(cushion.needs) != 1)}.{this}")
+            text = tn(len(cushion.needs),
+                      "To never drop below zero, the median month needed **{median}** in the account at its start, "
+                      "the worst one ({worst}) **{max}**, across {n} full month.",
+                      "To never drop below zero, the median month needed **{median}** in the account at its start, "
+                      "the worst one ({worst}) **{max}**, across {n} full months.",
+                      median=A.eur(cushion.median, 0), worst=month(cushion.worst), max=A.eur(cushion.max, 0)) + this
             st.html(f'<p class="kb-cushion">{bold(html.escape(text))}</p>')
         notes = A.insights(data, period, cats, fixed)
         if notes:
@@ -254,97 +286,103 @@ def overview() -> None:
             st.html(f'<ul class="kb-notes">{items}</ul>')
         if open_anomalies:
             n = len(open_anomalies)
-            st.page_link(PAGES["anomalies"], label=f"{n} thing{'s' * (n != 1)} in this period look{'s' * (n == 1)} out of the ordinary",
-                         icon=":material/arrow_forward:")
+            st.page_link(PAGES["anomalies"], icon=":material/arrow_forward:",
+                         label=tn(n, "{n} thing in this period looks out of the ordinary",
+                                  "{n} things in this period look out of the ordinary"))
 
 
 def spending() -> None:
     spent = cats[cats["spent"] > 0]
     if spent.empty:
-        heading("Nothing spent", "There's no spending in this period. Pick another one in the sidebar.")
+        heading(t("Nothing spent"), t("There's no spending in this period. Pick another one in the sidebar."))
         return
     top = spent.iloc[0]
-    heading(f"Where {out(now.spending)} went",
-            f"{html.escape(top['category'])} took the most: {A.eur(top['spent'], 0)}, "
-            f"{top['spent'] / now.spending:.0%} of everything.")
-    by_category, by_day = tabs(["By category", "Day by day"], "spending_tab")
+    heading(t("Where {amount} went", amount=out(now.spending)),
+            t("{category} took the most: {amount}, {share} of everything.", category=html.escape(top["category"]),
+              amount=A.eur(top["spent"], 0), share=pct(top["spent"] / now.spending)))
+    by_category, by_day = tabs([t("By category"), t("Day by day")], "spending_tab")
     if by_category.open:
         with by_category:
             cl, cr = st.columns([5, 7], gap="large")
             with cl:
-                st.html('<p class="kb-caption">Click a category to see its payments.</p>'
-                        f'<span class="kb-key"><i class="bar" style="background:{t.spending}"></i>This period</span>'
-                        + (f'<span class="kb-key"><i class="tick" style="background:{t.ink}"></i>Typical</span>'
+                st.html(f'<p class="kb-caption">{t("Click a category to see its payments.")}</p>'
+                        f'<span class="kb-key"><i class="bar" style="background:{ink.spending}"></i>{t("This period")}</span>'
+                        + (f'<span class="kb-key"><i class="tick" style="background:{ink.ink}"></i>{t("Typical")}</span>'
                            if cats["typical"].sum() > 0 else ""))
-                event = st.plotly_chart(C.categories(cats, t, None), config=C.CONFIG, width="stretch",
+                event = st.plotly_chart(C.categories(cats, ink, None), config=C.CONFIG, width="stretch",
                                         on_select="rerun", selection_mode="points", key="category_chart")
                 category = clicked(event, "y", "last_click")
                 if category:
                     st.session_state["category"] = category
                     st.switch_page(PAGES["transactions"])
             with cr:
-                st.html('<p class="kb-caption">Each category broken down by merchant</p>')
-                st.plotly_chart(C.treemap(current[current["kind"] == "spending"], spending_order, t),
+                st.html(f'<p class="kb-caption">{t("Each category broken down by merchant")}</p>')
+                st.plotly_chart(C.treemap(current[current["kind"] == "spending"], spending_order, ink),
                                 config=C.CONFIG, width="stretch")
     if by_day.open:
         with by_day:
             dl, dr = st.columns([7, 5], gap="large")
             with dl:
-                st.html('<p class="kb-caption">Spending per day. Hover a bar for the payments behind it.</p>')
-                st.plotly_chart(C.daily(current[current["kind"] == "spending"], period, t), config=C.CONFIG, width="stretch")
+                st.html(f'<p class="kb-caption">{t("Spending per day. Hover a bar for the payments behind it.")}</p>')
+                st.plotly_chart(C.daily(current[current["kind"] == "spending"], period, ink), config=C.CONFIG, width="stretch")
             with dr:
                 pace_now, pace_typical = A.pace(data, period)
-                st.html('<p class="kb-caption">Spending added up as the period went on</p>'
-                        f'<span class="kb-key"><i style="background:{t.spending}"></i>This period</span>'
-                        + (f'<span class="kb-key"><i style="background:{t.muted}"></i>Typical, shaded across the middle half '
-                           f'of the last {len(A.baseline_periods(data, period))} periods</span>' if pace_typical is not None else ""))
-                st.plotly_chart(C.pace(pace_now, pace_typical, period, t), config=C.CONFIG, width="stretch")
+                st.html(f'<p class="kb-caption">{t("Spending added up as the period went on")}</p>'
+                        f'<span class="kb-key"><i style="background:{ink.spending}"></i>{t("This period")}</span>'
+                        + (f'<span class="kb-key"><i style="background:{ink.muted}"></i>'
+                           + t("Typical, shaded across the middle half of the last {n} periods",
+                               n=len(A.baseline_periods(data, period))) + "</span>" if pace_typical is not None else ""))
+                st.plotly_chart(C.pace(pace_now, pace_typical, period, ink), config=C.CONFIG, width="stretch")
 
 
 def fixed_costs() -> None:
     if not fixed:
-        heading("Nothing recurring yet", "This needs at least three payments to the same place, so add a few months of exports.", "")
+        heading(t("Nothing recurring yet"), t("This needs at least three payments to the same place, so add a few months of exports."), "")
         return
     active = [r for r in fixed if r.active]
     monthly_fixed = sum(r.yearly_cost for r in active) / 12
     stopped = len(fixed) - len(active)
-    heading(f"{out(monthly_fixed)} a month is spoken for",
-            f"That's before you buy anything: {A.eur(monthly_fixed * 12, 0)} a year across {len(active)} payments "
-            "that repeat at a steady rhythm, found automatically."
-            + (f" {stopped} greyed out at the bottom look like they've stopped." if stopped else ""),
-            "Everything in your exports")
+    heading(t("{amount} a month is spoken for", amount=out(monthly_fixed)),
+            t("That's before you buy anything: {yearly} a year across {n} payments that repeat at a steady rhythm, "
+              "found automatically.", yearly=A.eur(monthly_fixed * 12, 0), n=len(active))
+            + (" " + tn(stopped, "{n} greyed out at the bottom looks like it has stopped.",
+                        "{n} greyed out at the bottom look like they've stopped.") if stopped else ""),
+            t("Everything in your exports"))
     rows = []
     for r in sorted(fixed, key=lambda r: (not r.active, -r.yearly_cost)):
         flag = ""
         if r.changed:
-            flag = f'<span class="kb-flag">{"▲ price up" if r.last > r.typical else "▼ price down"} to {A.eur(r.last)}</span>'
-        nxt = r.next_date.strftime("%-d %b") if r.active else "stopped?"
+            change = (t("▲ price up to {amount}", amount=A.eur(r.last)) if r.last > r.typical else
+                      t("▼ price down to {amount}", amount=A.eur(r.last)))
+            flag = f'<span class="kb-flag">{change}</span>'
+        nxt = day(r.next_date) if r.active else t("stopped?")
         rows.append(
             f'<tr class="{"" if r.active else "inactive"}"><td class="name">{html.escape(r.merchant)}{flag}</td>'
-            f'<td>{html.escape(r.category)}</td><td>{r.cadence}</td><td class="num">{A.eur(r.typical)}</td>'
-            f'<td class="num">{A.eur(r.yearly_cost, 0)}</td><td>{r.last_date:%-d %b %Y}</td><td>{nxt}</td></tr>'
+            f'<td>{html.escape(r.category)}</td><td>{t(r.cadence)}</td><td class="num">{A.eur(r.typical)}</td>'
+            f'<td class="num">{A.eur(r.yearly_cost, 0)}</td><td>{day(r.last_date, year=True)}</td><td>{nxt}</td></tr>'
         )
-    st.html('<div class="kb-scroll"><table class="kb-fixed"><thead><tr><th>Payment</th><th>Category</th><th>Rhythm</th>'
-            '<th class="num">Usually</th><th class="num">Per year</th><th>Last paid</th><th>Next expected</th></tr></thead>'
+    head = "".join(f'<th{" class=num" if n in ("Usually", "Per year") else ""}>{t(n)}</th>'
+                   for n in ("Payment", "Category", "Rhythm", "Usually", "Per year", "Last paid", "Next expected"))
+    st.html(f'<div class="kb-scroll"><table class="kb-fixed"><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>')
 
 
 def long_view() -> None:
     spread = A.spending_by_month(data, today)
-    span = f'{data["date"].min():%-d %b %Y} – {data["date"].max():%-d %b %Y}'
+    covered = span(data["date"].min().date(), data["date"].max().date())
     if len(spread):
-        heading(f"A typical month costs {out(spread['spending'].median())}",
-                f"That's the median across {len(spread)} full months. "
-                "The highlighted month is the one picked in the sidebar.", span)
+        heading(t("A typical month costs {amount}", amount=out(spread["spending"].median())),
+                tn(len(spread), "That's the median across {n} full month. The highlighted month is the one picked in the sidebar.",
+                   "That's the median across {n} full months. The highlighted month is the one picked in the sidebar."), covered)
     else:
-        heading("Your history", "Add a few months of exports to compare them.", span)
+        heading(t("Your history"), t("Add a few months of exports to compare them."), covered)
     months_tab, spread_tab, balance_tab, rhythm_tab = tabs(
-        ["Income & spending", "Monthly spread", "Balance", "Weekday rhythm"], "long_tab")
+        [t("Income & spending"), t("Monthly spread"), t("Balance"), t("Weekday rhythm")], "long_tab")
     if months_tab.open:
         with months_tab:
             months = A.monthly(data)
-            st.html('<p class="kb-caption">Income and spending per month. Click a month to open it.</p>')
-            event = st.plotly_chart(C.monthly(months, period, t), config=C.CONFIG, width="stretch",
+            st.html(f'<p class="kb-caption">{t("Income and spending per month. Click a month to open it.")}</p>')
+            event = st.plotly_chart(C.monthly(months, period, ink), config=C.CONFIG, width="stretch",
                                     on_select="rerun", selection_mode="points", key="month_chart")
             index = clicked(event, "point_index", "last_month_click")
             if index is not None:
@@ -352,13 +390,12 @@ def long_view() -> None:
     if spread_tab.open:
         with spread_tab:
             if spread.empty:
-                st.caption("Needs at least one full month of exports.")
+                st.caption(t("Needs at least one full month of exports."))
             else:
                 sl, sr = st.columns([7, 5], gap="large")
                 with sl:
-                    st.html('<p class="kb-caption">Each dot is a month, the box spans the middle half and its line is the '
-                            'median. Click a dot to open that month.</p>')
-                    event = st.plotly_chart(C.spread(spread, period, t), config=C.CONFIG, width="stretch",
+                    st.html(f'<p class="kb-caption">{t("Each dot is a month, the box spans the middle half and its line is the median. Click a dot to open that month.")}</p>')
+                    event = st.plotly_chart(C.spread(spread, period, ink), config=C.CONFIG, width="stretch",
                                             on_select="rerun", selection_mode="points", key="spread_chart")
                     month = clicked(event, "customdata", "last_spread_click")
                     if month:
@@ -367,15 +404,15 @@ def long_view() -> None:
                     st.html(year_table(spread))
     if balance_tab.open:
         with balance_tab:
-            st.html('<p class="kb-caption">Account balance, worked back from the latest statement</p>')
+            st.html(f'<p class="kb-caption">{t("Account balance, worked back from the latest statement")}</p>')
             if len(history):
-                st.plotly_chart(C.balance(history, period, t), config=C.CONFIG, width="stretch")
+                st.plotly_chart(C.balance(history, period, ink), config=C.CONFIG, width="stretch")
             else:
-                st.caption("Your exports carry no statement balance to work back from.")
+                st.caption(t("Your exports carry no statement balance to work back from."))
     if rhythm_tab.open:
         with rhythm_tab:
-            st.html('<p class="kb-caption">Spending per day over the last 26 weeks</p>')
-            st.plotly_chart(C.heatmap(A.weekday_profile(data, 26, today), t), config=C.CONFIG, width="stretch")
+            st.html(f'<p class="kb-caption">{t("Spending per day over the last 26 weeks")}</p>')
+            st.plotly_chart(C.heatmap(A.weekday_profile(data, 26, today), ink), config=C.CONFIG, width="stretch")
 
 
 def year_table(spread: pd.DataFrame) -> str:
@@ -384,12 +421,113 @@ def year_table(spread: pd.DataFrame) -> str:
         peak = months.loc[months["spending"].idxmax()]
         n = len(months)
         rows.append(f'<tr><td class="name">{year}</td><td class="num">{A.eur(months["spending"].sum(), 0)}'
-                    f'{f"<small>{n} months</small>" if n < 12 else ""}</td>'
+                    f'{f"<small>{tn(n, "{n} month", "{n} months")}</small>" if n < 12 else ""}</td>'
                     f'<td class="num">{A.eur(months["spending"].median(), 0)}</td>'
-                    f'<td>{peak["month"]:%b} <span class="kb-dim">{A.eur(peak["spending"], 0)}</span></td></tr>')
-    return ('<table class="kb-fixed kb-years"><thead><tr><th>Year</th><th class="num">Spent</th>'
-            '<th class="num">Median month</th><th>Priciest month</th></tr></thead>'
+                    f'<td>{month_name(peak["month"], short=True)} <span class="kb-dim">{A.eur(peak["spending"], 0)}</span></td></tr>')
+    return (f'<table class="kb-fixed kb-years"><thead><tr><th>{t("Year")}</th><th class="num">{t("Spent")}</th>'
+            f'<th class="num">{t("Median month")}</th><th>{t("Priciest month")}</th></tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table>')
+
+
+def fire_view() -> None:
+    """Financial independence: the savings rate, the number to aim for, and how long it takes."""
+    f = A.fire(data, today, {category(c) for c in A.ESSENTIALS})
+    if f is None:
+        heading(t("Not enough history yet"), t("The FIRE view needs at least three full months of exports, better twelve."), "")
+        return
+    settings = edits.fire
+
+    def save(name: str) -> None:
+        settings[name] = st.session_state[f"fire_{name}"]
+        edits.save()
+
+    basis = t("Your last {n} full months, {span}", n=len(f.months), span=f"{month_short(f.months[0])} – {month_short(f.months[-1])}")
+    if f.rate is None:
+        heading(t("No income in these months"), t("The savings rate needs income to compare spending with."), basis)
+        return
+    counting = t("Money moved to savings or investments counts as kept, since it isn't spent. This view looks at "
+                 "whole months, not the period in the sidebar.")
+    if f.savings >= 0:
+        heading(t("You keep {rate} of what comes in", rate=f'<span class="in">{pct(f.rate)}</span>'),
+                t("That's {saved} a year from {income} of income.", saved=A.eur(f.savings, 0), income=A.eur(f.income, 0))
+                + " " + counting, basis)
+    else:
+        heading(t("You spend {rate} more than comes in", rate=f'<span class="out">{pct(-f.rate)}</span>'),
+                t("That's {deficit} a year more than your {income} of income. Before financial independence comes "
+                  "spending less than you earn.", deficit=A.eur(-f.savings, 0), income=A.eur(f.income, 0))
+                + " " + counting, basis)
+
+    st.html(f'<p class="kb-side-label" style="margin-top:.6rem">{t("Your assumptions")}</p>')
+    a, b, c = st.columns(3)
+    invested = a.number_input(t("Invested so far"), min_value=0.0, step=1000.0, format="%.0f", key="fire_invested",
+                              value=float(settings.get("invested", 0.0)), on_change=save, args=("invested",),
+                              help=t("ETFs, shares, funds and savings you'd live off. Not your home or your current account."))
+    rates = {r: pct(r, len(f"{r * 100:g}".partition(".")[2])) for r in (0.03, 0.0325, 0.035, 0.0375, 0.04)}
+    withdrawal = b.selectbox(t("Withdrawal rate"), list(rates), key="fire_withdrawal",
+                             index=list(rates).index(settings["withdrawal"]) if settings.get("withdrawal") in rates else 2,
+                             format_func=rates.get, on_change=save,
+                             args=("withdrawal",),
+                             help=t("How much of your investments you take out per year. 4 % is the classic rule from US "
+                                    "studies; for retirements longer than 30 years many plan with 3–3.5 %, and German "
+                                    "capital gains tax comes on top."))
+    real = c.slider(t("Real return per year"), 0.0, 8.0, step=0.5, format="%.1f %%", key="fire_return",
+                    value=float(settings.get("return", 5.0)), on_change=save, args=("return",),
+                    help=t("Growth after inflation. A world-wide stock ETF has returned about 5 % a year after "
+                           "inflation over long periods, with big swings along the way.")) / 100
+
+    target, lean = f.spending / withdrawal, f.essentials / withdrawal
+    years = A.years_to(target, invested, f.savings, real)
+    when = (t("You're there") if years == 0 else t("Not at this savings rate") if years is None else
+            tn(round(years), "about {n} year", "about {n} years"))
+    figs = [
+        figure(t("Savings rate"), pct(f.rate), t("{amount} a year", amount=A.eur(f.savings, 0))),
+        figure(t("Spending per year"), A.eur(f.spending, 0), t("{amount} a month", amount=A.eur(f.spending / 12, 0))),
+        figure(t("FIRE number"), A.eur(target, 0), t("Lean FIRE: {amount}", amount=A.eur(lean, 0))),
+        figure(t("Years to FI"), when, t("{share} of the way", share=pct(min(invested / target, 1.0))) if target else ""),
+    ]
+    st.html(f'<div class="kb-figures">{"".join(figs)}</div>')
+
+    left, right = st.columns([7, 5], gap="large")
+    with left:
+        st.html(f'<p class="kb-caption">{t("Savings rate per month: the share of income that wasn’t spent")}</p>')
+        st.plotly_chart(C.savings_rate(f.per_month, ink), config=C.CONFIG, width="stretch")
+        notes = []
+        per_100 = 1200 / withdrawal
+        sooner = A.years_to(target - per_100, invested, f.savings + 1200, real)
+        if years and sooner is not None:
+            notes.append(t("Every **100 € a month** you don't spend lowers your FIRE number by **{amount}** and brings it "
+                           "about **{years} years** closer.", amount=A.eur(per_100, 0), years=number(years - sooner, 1)))
+        else:
+            notes.append(t("Every **100 € a month** you don't spend lowers your FIRE number by **{amount}**.",
+                           amount=A.eur(per_100, 0)))
+        for name, yearly in f.by_category.head(3).items():
+            notes.append(t("**{category}**: {yearly} a year, which takes **{amount}** of your FIRE number.",
+                           category=name, yearly=A.eur(yearly, 0), amount=A.eur(yearly / withdrawal, 0)))
+        fixed_yearly = sum(r.yearly_cost for r in fixed if r.active)
+        if fixed_yearly:
+            notes.append(t("Fixed costs are **{share}** of your spending: {amount} a year that repeats by itself.",
+                           share=pct(fixed_yearly / f.spending), amount=A.eur(fixed_yearly, 0)))
+        cash = sum(b.amount for b in balances.values())
+        if cash > 0 and f.spending > 0:
+            notes.append(t("Your account balance of **{amount}** covers **{months}** of spending. Three to six months "
+                           "is the usual emergency fund.", amount=A.eur(cash, 0),
+                           months=t("{n} months", n=number(cash / (f.spending / 12), 1))))
+        notes.append(t("Lean FIRE counts only essentials ({names}): {amount} a year.",
+                       names=", ".join(category(c) for c in A.ESSENTIALS[:4]) + " …", amount=A.eur(f.essentials, 0)))
+        st.html('<ul class="kb-notes">' + "".join(f"<li>{bold(html.escape(n))}</li>" for n in notes) + "</ul>")
+    with right:
+        st.html(f'<p class="kb-caption">{t("Years to financial independence, starting from nothing, by savings rate")}</p>')
+        mine = round(f.rate, 2)
+        rows = sorted({0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7} | ({mine} if 0 < mine < 1 else set()))
+        body = "".join(
+            f'<tr class="{"kb-mine" if r == mine else ""}"><td>{pct(r)}{" ← " + t("you") if r == mine else ""}</td>'
+            f'<td class="num">{(lambda y: "–" if y is None else f"{y:.0f}")(A.years_by_rate(r, withdrawal, real))}</td></tr>'
+            for r in rows)
+        st.html(f'<table class="kb-fixed kb-years"><thead><tr><th>{t("Savings rate")}</th>'
+                f'<th class="num">{t("Years")}</th></tr></thead><tbody>{body}</tbody></table>'
+                f'<p class="kb-caption" style="margin-top:.6rem">'
+                + t("At {withdrawal} withdrawal and {real} real return. Only the share you keep matters here, not "
+                    "the size of your income.", withdrawal=pct(withdrawal, 1), real=pct(real, 1)) + "</p>")
 
 
 def open_month(first: date) -> None:
@@ -399,12 +537,13 @@ def open_month(first: date) -> None:
 
 def transactions() -> None:
     selected = st.session_state.get("category")
-    uncategorised = int((current["category"] == "Uncategorised").sum())
-    heading(f"{len(current)} payments", "Change a category or a merchant's name right in the table. "
-            + ("Changes are kept for this session only." if ONLINE else
-               "Changes are saved to <code>edits.json</code> next to your CSV files.")
-            + (f" {uncategorised} in this period still need a category." if uncategorised else ""))
-    query = st.text_input("Search", placeholder="Search merchant or purpose", label_visibility="collapsed",
+    uncategorised = int((current["category"] == category("Uncategorised")).sum())
+    heading(tn(len(current), "{n} payment", "{n} payments"), t("Change a category or a merchant's name right in the table.") + " "
+            + (t("Changes are kept for this session only.") if ONLINE else
+               t("Changes are saved to <code>edits.json</code> next to your CSV files."))
+            + (" " + tn(uncategorised, "{n} in this period still needs a category.", "{n} in this period still need a category.")
+               if uncategorised else ""))
+    query = st.text_input(t("Search"), placeholder=t("Search merchant or purpose"), label_visibility="collapsed",
                           icon=":material/search:")
     categories_all = all_categories(rules, edits)
 
@@ -415,16 +554,16 @@ def transactions() -> None:
     def saved() -> None:
         edits.save()
         st.session_state["edit_version"] = st.session_state.get("edit_version", 0) + 1
-        st.toast("Saved for this session" if ONLINE else "Saved to edits.json")
+        st.toast(t("Saved for this session") if ONLINE else t("Saved to edits.json"))
         st.rerun()
 
     version = st.session_state.get("edit_version", 0)
-    pay_tab, merchant_tab, category_tab = tabs(["Payments", "Merchants", "Categories"], "tx_tab")
+    pay_tab, merchant_tab, category_tab = tabs([t("Payments"), t("Merchants"), t("Categories")], "tx_tab")
 
     if pay_tab.open:
         with pay_tab:
             cat_options = [c for c in categories_all if c in set(current["category"])]
-            chosen = st.pills("Category", cat_options, default=selected if selected in cat_options else None,
+            chosen = st.pills(t("Category"), cat_options, default=selected if selected in cat_options else None,
                               key=f"pills_{selected}", label_visibility="collapsed")
             if chosen != selected:
                 st.session_state["category"] = chosen
@@ -434,26 +573,28 @@ def transactions() -> None:
                 table = table[table["category"] == selected]
             if query:
                 table = table[matches(table)]
-            st.html(f'<p class="kb-caption">{len(table)} payments{f" in {html.escape(selected)}" if selected else ""}, '
-                    f'{A.eur(table["amount"].sum())} in total. A ✎ marks a category you changed.</p>')
+            st.html('<p class="kb-caption">'
+                    + (tn(len(table), "{n} payment in {category}", "{n} payments in {category}", category=html.escape(selected))
+                       if selected else tn(len(table), "{n} payment", "{n} payments"))
+                    + ", " + t("{total} in total. A ✎ marks a category you changed.", total=A.eur(table["amount"].sum())) + "</p>")
             shown = table[["id", "merchant_key", "merchant_category", "date", "merchant", "category", "amount", "purpose", "edited"]]
             shown = shown.assign(edited=shown["edited"].map({True: "✎", False: ""})).reset_index(drop=True)
             options_here = categories_all + sorted(set(shown["category"]) - set(categories_all))
             pay_key = f"payments_{version}"
             st.data_editor(
                 shown.style.format({"amount": A.eur}).map(
-                    lambda v: f"color: {'#6aa6ee' if t is C.DARK else '#1f63b8'}" if v > 0 else "", subset=["amount"]),
+                    lambda v: f"color: {'#6aa6ee' if ink is C.DARK else '#1f63b8'}" if v > 0 else "", subset=["amount"]),
                 key=pay_key, hide_index=True, width="stretch", height=min(42 + 35 * len(shown), 620),
                 column_order=["date", "merchant", "category", "edited", "amount", "purpose"],
                 disabled=["date", "amount", "purpose", "edited"],
                 column_config={
-                    "date": st.column_config.DateColumn("Date", format="DD.MM.YYYY", width="small"),
-                    "merchant": st.column_config.TextColumn("Merchant", width="medium", help="Renames this merchant everywhere"),
-                    "category": st.column_config.SelectboxColumn("Category", options=options_here, width="medium", required=True,
-                                                                 help="Changes this one payment"),
+                    "date": st.column_config.DateColumn(t("Date"), format="DD.MM.YYYY", width="small"),
+                    "merchant": st.column_config.TextColumn(t("Merchant"), width="medium", help=t("Renames this merchant everywhere")),
+                    "category": st.column_config.SelectboxColumn(t("Category"), options=options_here, width="medium", required=True,
+                                                                 help=t("Changes this one payment")),
                     "edited": st.column_config.TextColumn("", width=36),
-                    "amount": st.column_config.NumberColumn("Amount", width="small"),
-                    "purpose": st.column_config.TextColumn("Purpose", width="large"),
+                    "amount": st.column_config.NumberColumn(t("Amount"), width="small"),
+                    "purpose": st.column_config.TextColumn(t("Purpose"), width="large"),
                 },
             )
             changes = st.session_state.get(pay_key, {}).get("edited_rows", {})
@@ -479,8 +620,10 @@ def transactions() -> None:
                 .sort_values("total", key=lambda v: v.abs(), ascending=False)
                 .reset_index(drop=True)
             )
-            st.html(f'<p class="kb-caption">{len(merchants)} merchants across all your exports. Setting a category here '
-                    'applies it to every payment to that merchant, unless you changed a single payment yourself.</p>')
+            st.html('<p class="kb-caption">' + tn(len(merchants), "{n} merchant across all your exports.",
+                                                  "{n} merchants across all your exports.") + " "
+                    + t("Setting a category here applies it to every payment to that merchant, unless you changed a single "
+                        "payment yourself.") + "</p>")
             merchant_key = f"merchants_{version}"
             st.data_editor(
                 merchants.style.format({"total": A.eur}),
@@ -488,14 +631,14 @@ def transactions() -> None:
                 column_order=["name", "category", "payments", "total", "last", "merchant_key"],
                 disabled=["payments", "total", "last", "merchant_key"],
                 column_config={
-                    "name": st.column_config.TextColumn("Name", width="medium"),
+                    "name": st.column_config.TextColumn(t("Name"), width="medium"),
                     "category": st.column_config.SelectboxColumn(
-                        "Category", options=categories_all + sorted(set(merchants["category"]) - set(categories_all)),
+                        t("Category"), options=categories_all + sorted(set(merchants["category"]) - set(categories_all)),
                         width="medium", required=True),
-                    "payments": st.column_config.NumberColumn("Payments", width="small"),
-                    "total": st.column_config.NumberColumn("Total", width="small"),
-                    "last": st.column_config.DateColumn("Last", format="DD.MM.YYYY", width="small"),
-                    "merchant_key": st.column_config.TextColumn("As the bank calls it", width="medium"),
+                    "payments": st.column_config.NumberColumn(t("Payments"), width="small"),
+                    "total": st.column_config.NumberColumn(t("Total"), width="small"),
+                    "last": st.column_config.DateColumn(t("Last"), format="DD.MM.YYYY", width="small"),
+                    "merchant_key": st.column_config.TextColumn(t("As the bank calls it"), width="medium"),
                 },
             )
             changes = st.session_state.get(merchant_key, {}).get("edited_rows", {})
@@ -507,66 +650,64 @@ def transactions() -> None:
 
     if category_tab.open:
         with category_tab:
-            kinds = {c: "Spending" for c in spending_order} | {c: "Income" for c in rules.income} \
-                | {c: "Not counted" for c in rules.excluded}
+            kinds = {c: t("Spending") for c in spending_order} | {c: t("Income") for c in rules.income} \
+                | {c: t("Not counted") for c in rules.excluded}
             counts = data["category"].value_counts()
             listing = pd.DataFrame({
                 "category": categories_all,
-                "kind": [kinds.get(c, "Spending") for c in categories_all],
+                "kind": [kinds.get(c, t("Spending")) for c in categories_all],
                 "payments": [int(counts.get(c, 0)) for c in categories_all],
-                "source": ["You added it" if c in edits.categories else "rules.toml" for c in categories_all],
+                "source": [t("You added it") if c in edits.categories else "rules.toml" for c in categories_all],
             })
             cl, cr = st.columns([7, 5], gap="large")
             with cl:
-                st.html('<p class="kb-caption">Every category you can pick. "Not counted" payments, like transfers '
-                        'between your own accounts, stay out of income and spending.</p>')
+                st.html(f'<p class="kb-caption">{t("Every category you can pick. “Not counted” payments, like transfers between your own accounts and investments, stay out of income and spending.")}</p>')
                 st.dataframe(listing, hide_index=True, width="stretch", height=min(42 + 35 * len(listing), 620),
                              column_config={
-                                 "category": st.column_config.TextColumn("Category"),
-                                 "kind": st.column_config.TextColumn("Counts as"),
-                                 "payments": st.column_config.NumberColumn("Payments"),
-                                 "source": st.column_config.TextColumn("From"),
+                                 "category": st.column_config.TextColumn(t("Category")),
+                                 "kind": st.column_config.TextColumn(t("Counts as")),
+                                 "payments": st.column_config.NumberColumn(t("Payments")),
+                                 "source": st.column_config.TextColumn(t("From")),
                              })
             with cr:
                 with st.form("new_category", clear_on_submit=True, border=False):
-                    new_category = st.text_input("Add a category", placeholder="e.g. Holidays",
-                                                 help="New categories count as spending. Pick them in the Payments or Merchants tab.")
-                    if st.form_submit_button("Add category") and new_category:
+                    new_category = st.text_input(t("Add a category"), placeholder=t("e.g. Holidays"),
+                                                 help=t("New categories count as spending. Pick them in the Payments or Merchants tab."))
+                    if st.form_submit_button(t("Add category")) and new_category:
                         if edits.add_category(new_category, rules):
                             saved()
                         else:
-                            st.toast(f"{new_category.strip()} already exists")
+                            st.toast(t("{name} already exists", name=new_category.strip()))
 
 
 def anomalies_view() -> None:
     n = len(open_anomalies)
     if n:
-        heading(f"{n} thing{'s' * (n != 1)} look{'s' * (n == 1)} out of the ordinary",
-                "Each one is compared with your own history: amounts a merchant doesn't usually charge, payments that "
-                "came twice or didn't come at all, and what the bank flags itself.")
+        heading(tn(n, "{n} thing looks out of the ordinary", "{n} things look out of the ordinary"),
+                t("Each one is compared with your own history: amounts a merchant doesn't usually charge, payments that "
+                  "came twice or didn't come at all, and what the bank flags itself."))
     else:
-        heading("Nothing out of the ordinary",
-                "Every payment in this period fits the pattern of your history."
-                + (f" You marked {len(fine)} as fine." if fine else ""))
-    st.html('<p class="kb-caption">Every payment in the period by size. Coloured dots are the ones listed below, '
-            "an empty ring is a payment that was expected but didn't come.</p>")
-    st.plotly_chart(C.anomalies(A.within(data, period), open_anomalies, period, t), config=C.CONFIG, width="stretch")
+        heading(t("Nothing out of the ordinary"),
+                t("Every payment in this period fits the pattern of your history.")
+                + (" " + t("You marked {n} as fine.", n=len(fine)) if fine else ""))
+    st.html(f'<p class="kb-caption">{t("Every payment in the period by size. Coloured dots are the ones listed below, an empty ring is a payment that was expected but didn’t come.")}</p>')
+    st.plotly_chart(C.anomalies(A.within(data, period), open_anomalies, period, ink), config=C.CONFIG, width="stretch")
 
-    todo, done = tabs([f"To check ({n})", f"Marked as fine ({len(fine)})"], "anomaly_tab")
+    todo, done = tabs([t("To check ({n})", n=n), t("Marked as fine ({n})", n=len(fine))], "anomaly_tab")
 
     def toggle(anomaly_id: str, dismissed: bool) -> None:
         edits.set_dismissed(anomaly_id, dismissed)
         edits.save()
-        st.toast("Marked as fine" if dismissed else "Back on the list")
+        st.toast(t("Marked as fine") if dismissed else t("Back on the list"))
 
     def listing(items: list, dismissed: bool) -> None:
         for a in items:
             row = st.columns([2.6, 8, 2], vertical_alignment="center", gap="medium")
-            when = f"{a.date:%-d %b}" if a.date else period_line().split(",")[0]
+            when = day(a.date) if a.date else period_line().split(",")[0]
             row[0].html(f'<div class="kb-alert-kind kb-alert-{a.kind}">{html.escape(a.label)}</div>'
                         f'<div class="kb-alert-when">{html.escape(when)}</div>')
             row[1].html(f'<p class="kb-alert">{bold(html.escape(a.text))}</p>')
-            row[2].button("Back on the list" if dismissed else "Looks fine", key=f"{'undo' if dismissed else 'ok'}_{a.id}",
+            row[2].button(t("Back on the list") if dismissed else t("Looks fine"), key=f"{'undo' if dismissed else 'ok'}_{a.id}",
                           on_click=toggle, args=(a.id, not dismissed), width="stretch",
                           icon=":material/undo:" if dismissed else ":material/check:")
             st.html('<hr class="kb-rule">')
@@ -576,24 +717,27 @@ def anomalies_view() -> None:
             if open_anomalies:
                 listing(open_anomalies, False)
             else:
-                st.caption("Nothing to check in this period.")
+                st.caption(t("Nothing to check in this period."))
     if done.open:
         with done:
             if fine:
                 listing(fine, True)
             else:
-                st.caption("Anything you mark as fine shows up here, and won't be flagged again.")
-    st.html('<details class="kb-how"><summary>What gets checked</summary><ul>'
-            '<li><b>Unusual amount</b>: a merchant you’ve paid at least five times charges far outside its usual range. '
-            'Amounts you’ve paid twice before count as normal.</li>'
-            '<li><b>Large for its category</b>: a big payment to a merchant you rarely or never paid, compared with the rest of its category.</li>'
-            '<li><b>Charged twice?</b>: the same amount to the same merchant within three days, unless that merchant does this regularly.</li>'
-            '<li><b>Didn’t arrive</b>: a regular payment or regular income that’s overdue.</li>'
-            '<li><b>New regular payment</b>: something that just repeated for the third time at a steady rhythm.</li>'
-            '<li><b>Price change</b>: a flat recurring fee that changed.</li>'
-            '<li><b>Category spike</b>: a category well above its typical total, when no single payment above explains it.</li>'
-            '<li><b>Overdraft</b> and <b>Bank trouble</b>: the balance went below zero, or the booking mentions a returned debit, '
-            'reminder, debt collection or overdraft interest.</li></ul></details>')
+                st.caption(t("Anything you mark as fine shows up here, and won't be flagged again."))
+    checks = [
+        ("Unusual amount", "a merchant you’ve paid at least five times charges far outside its usual range. "
+                           "Amounts you’ve paid twice before count as normal."),
+        ("Large for its category", "a big payment to a merchant you rarely or never paid, compared with the rest of its category."),
+        ("Charged twice?", "the same amount to the same merchant within three days, unless that merchant does this regularly."),
+        ("Didn't arrive", "a regular payment or regular income that’s overdue."),
+        ("New regular payment", "something that just repeated for the third time at a steady rhythm."),
+        ("Price change", "a flat recurring fee that changed."),
+        ("Category spike", "a category well above its typical total, when no single payment above explains it."),
+        ("Overdraft", "the balance went below zero."),
+        ("Bank trouble", "the booking mentions a returned debit, reminder, debt collection or overdraft interest."),
+    ]
+    items = "".join(f"<li><b>{t(name)}</b>: {t(what)}</li>" for name, what in checks)
+    st.html(f'<details class="kb-how"><summary>{t("What gets checked")}</summary><ul>{items}</ul></details>')
 
 
 def guess_column(columns: list[str], *hints: str) -> int | None:
@@ -605,26 +749,32 @@ def guess_column(columns: list[str], *hints: str) -> int | None:
 
 def import_view() -> None:
     first_time = data.empty
-    heading("Add your bank exports" if not first_time else "Welcome to Kontolupe",
-            ("Drop the CSV files from your online banking here. " if not first_time else
-             "Kontolupe shows where your money goes, from the CSV exports of your bank account. Drop your first file here to start. ")
-            + ("" if ONLINE else
-               f"Files are read on the computer running Kontolupe and saved to <code>{html.escape(shown(directory))}</code>. "
-               "Nothing goes anywhere else."), "")
+    heading(t("Add your bank exports") if not first_time else t("Welcome to Kontolupe"),
+            (t("Drop the CSV files from your online banking here.") if not first_time else
+             t("Kontolupe shows where your money goes, from the CSV exports of your bank account. Drop your first file here to start."))
+            + ("" if ONLINE else " " +
+               t("Files are read on the computer running Kontolupe and saved to <code>{folder}</code>. Nothing goes anywhere else.",
+                 folder=html.escape(shown(directory)))), "")
     if ONLINE:
         st.html(f'<p class="kb-file-facts">🔒 {ONLINE_NOTE}</p>')
     if demo_button("import_demo"):
         st.session_state["after_import"] = True
         st.rerun()
-    with st.expander("How to export from DKB"):
-        st.markdown("1. Log in to DKB online banking (in the browser, not the app).\n"
-                    "2. Open your account and go to **Umsätze**.\n"
-                    "3. Pick a period: as far back as you like, overlapping exports are fine.\n"
-                    "4. Choose **Exportieren → CSV** and drop the file below.\n\n"
-                    "Other banks work too: Kontolupe asks you once which column is which.")
+    with st.expander(t("Which banks work, and how to export")):
+        listed = {}  # one line per bank, "Sparkasse (CSV-CAMT)" and "(CSV-MT940)" together, with its export path
+        for bank in banks:
+            name = re.sub(r"\s*\(.*?\)", "", bank.name)
+            listed.setdefault(name, (name, bank.spec.get("export", ""), bank.verified))
+        lines = [f"- **{name}**" + (f": {export}" if export else "")
+                 + ("" if verified else " *" + t("(not yet tested with a real export)") + "*")
+                 for name, export, verified in listed.values()]
+        st.markdown(t("Log in to your online banking in the browser (the apps usually can't export), pick a period "
+                      "as far back as you like, and export the payments as CSV. Overlapping exports are fine.")
+                    + "\n\n" + "\n".join(lines) + "\n\n"
+                    + t("**Any other bank** works too: Kontolupe asks you once which column is which."))
 
     version = st.session_state.get("upload_version", 0)
-    files = st.file_uploader("CSV exports", type=["csv", "txt"], accept_multiple_files=True,
+    files = st.file_uploader(t("CSV exports"), type=["csv", "txt"], accept_multiple_files=True,
                              key=f"upload_{version}", label_visibility="collapsed")
     known = set(data["id"]) if len(data) else set()
     ready: list[tuple[str, bytes]] = []
@@ -632,7 +782,7 @@ def import_view() -> None:
         raw = upload.getvalue()
         st.html(f'<p class="kb-file">{html.escape(upload.name)}</p>')
         try:
-            statement = read_statement(raw, upload.name)
+            statement = read_statement(raw, upload.name, banks)
             frame, balance, layout = statement.frame, statement.balance, statement.format
             content = raw
         except ValueError:
@@ -640,10 +790,10 @@ def import_view() -> None:
             if mapped is None:
                 continue
             frame, balance = mapped
-            layout = "Your column mapping"
+            layout = t("Your column mapping")
             content = to_kontolupe_csv(frame, balance).encode("utf-8")
         if frame.empty:
-            st.caption("No payments in this file.")
+            st.caption(t("No payments in this file."))
             continue
         ids = with_keys(frame)
         ids = ids["key"] + "-" + ids["occurrence"].astype(str)
@@ -651,53 +801,53 @@ def import_view() -> None:
         account = frame["account"].iloc[0]
         owner = html.escape(frame["account_name"].iloc[0])
         facts = [layout, owner if account == frame["account_name"].iloc[0] else f"{owner} …{html.escape(str(account)[-4:])}",
-                 f'{frame["date"].min():%-d %b %Y} – {frame["date"].max():%-d %b %Y}', f"{len(frame)} payments"]
+                 span(frame["date"].min(), frame["date"].max()), tn(len(frame), "{n} payment", "{n} payments")]
         if balance:
-            facts.append(f"balance {A.eur(balance.amount)} on {balance.as_of:%-d %b %Y}")
-        status = (f"<b>{new} new</b>, {len(frame) - new} already in your data" if new and new < len(frame) else
-                  "<b>All new</b>" if new else "<b>Nothing new</b>: every payment is already in your data")
+            facts.append(t("balance {amount} on {day}", amount=A.eur(balance.amount), day=day(balance.as_of, year=True)))
+        status = (t("<b>{new} new</b>, {old} already in your data", new=new, old=len(frame) - new) if new and new < len(frame) else
+                  t("<b>All new</b>") if new else t("<b>Nothing new</b>: every payment is already in your data"))
         st.html(f'<p class="kb-file-facts">{", ".join(facts)}. {status}.</p>')
         st.dataframe(frame[["date", "counterparty", "purpose", "amount"]].head(6).style.format({"amount": A.eur}),
                      hide_index=True, width="stretch",
-                     column_config={"date": st.column_config.DateColumn("Date", format="DD.MM.YYYY", width="small"),
-                                    "counterparty": "Counterparty", "purpose": "Purpose",
-                                    "amount": st.column_config.TextColumn("Amount", width="small")})
+                     column_config={"date": st.column_config.DateColumn(t("Date"), format="DD.MM.YYYY", width="small"),
+                                    "counterparty": t("Counterparty"), "purpose": t("Purpose"),
+                                    "amount": st.column_config.TextColumn(t("Amount"), width="small")})
         if new:
-            name = upload.name if layout != "Your column mapping" else f"{Path(upload.name).stem}.kontolupe.csv"
+            name = upload.name if layout != t("Your column mapping") else f"{Path(upload.name).stem}.kontolupe.csv"
             ready.append((name, content))
 
     if files:
         if ready:
             n = len(ready)
-            if st.button(f"Add {n} file{'s' * (n != 1)} to your data", type="primary", icon=":material/add:"):
+            if st.button(tn(n, "Add {n} file to your data", "Add {n} files to your data"), type="primary", icon=":material/add:"):
                 for name, content in ready:
                     add_file(name, content)
                 st.session_state["upload_version"] = version + 1
-                st.toast(f"Added {n} file{'s' * (n != 1)}")
+                st.toast(tn(n, "Added {n} file", "Added {n} files"))
                 st.session_state["after_import"] = True
                 st.rerun()  # reload the data, then show the overview
         else:
-            st.caption("Nothing to add: these files hold no payments you don't already have.")
+            st.caption(t("Nothing to add: these files hold no payments you don't already have."))
 
     saved = sorted(session_files.items()) if ONLINE else [(path.name, path) for path in sorted(directory.glob("*.csv"))]
     if saved:
-        st.html('<p class="kb-when" style="margin-top:2.2rem">Your files</p>')
+        st.html(f'<p class="kb-when" style="margin-top:2.2rem">{t("Your files")}</p>')
         for name, source in saved:
             try:
-                statement = read_statement(source, name)
+                statement = read_statement(source, name, banks)
                 f = statement.frame
                 text = (f'{statement.format}, {html.escape(str(f["account_name"].iloc[0]))}, '
-                        f'{f["date"].min():%-d %b %Y} – {f["date"].max():%-d %b %Y}, {len(f)} payments'
-                        if len(f) else f"{statement.format}, no payments")
+                        f'{span(f["date"].min(), f["date"].max())}, {tn(len(f), "{n} payment", "{n} payments")}'
+                        if len(f) else f'{statement.format}, {t("no payments")}')
             except ValueError:
-                text = "Kontolupe can't read this one. Remove it and add it again above to match up its columns."
+                text = t("Kontolupe can't read this one. Remove it and add it again above to match up its columns.")
             row = st.columns([9, 2], vertical_alignment="center")
             row[0].html(f'<p class="kb-file">{html.escape(name)}</p><p class="kb-file-facts">{text}</p>')
-            with row[1].popover("Remove", icon=":material/delete:", width="stretch"):
-                st.write(f"Remove **{name}** from this session?" if ONLINE else
-                         f"Move **{name}** out of your data? It goes to the `removed` folder next to it, "
-                         "so you can put it back.")
-                if st.button("Remove file", key=f"remove_{name}", type="primary"):
+            with row[1].popover(t("Remove"), icon=":material/delete:", width="stretch"):
+                st.write(t("Remove **{name}** from this session?", name=name) if ONLINE else
+                         t("Move **{name}** out of your data? It goes to the `removed` folder next to it, so you can put it back.",
+                           name=name))
+                if st.button(t("Remove file"), key=f"remove_{name}", type="primary"):
                     if ONLINE:
                         del session_files[name]
                     else:
@@ -708,9 +858,9 @@ def import_view() -> None:
 
 def demo_button(key: str, **kwargs) -> bool:
     """Add a made-up household, with a new account number each time, marked "(Demo)" so it's easy to spot."""
-    if not st.button("Add a demo account with generated content", key=key, icon=":material/science:",
-                     help="Made-up payments for an invented household. Add several to try more accounts; "
-                          "remove one on the Import page.", **kwargs):
+    if not st.button(t("Add a demo account with generated content"), key=key, icon=":material/science:",
+                     help=t("Made-up payments for an invented household. Add several to try more accounts; "
+                            "remove one on the Import page."), **kwargs):
         return False
     from kontolupe.demo import demo_files
     for name, text in demo_files().items():
@@ -743,36 +893,36 @@ def map_unknown(name: str, raw: bytes) -> tuple[pd.DataFrame, Balance | None] | 
     try:
         guess = sniff(text)
     except ValueError as exc:
-        st.error(f"{exc} Is this a CSV export of your account?")
+        st.error(t("{error} Is this a CSV export of your account?", error=exc))
         return None
     cols = guess.columns
-    st.html('<p class="kb-file-facts">Kontolupe doesn’t know this layout yet. Say which column is which, '
-            "and it’s saved in a form Kontolupe always reads.</p>")
+    st.html(f'<p class="kb-file-facts">{t("Kontolupe doesn’t know this layout yet. Say which column is which, and it’s saved in a form Kontolupe always reads.")}</p>')
     a, b, c, d = st.columns(4)
     key = f"map_{name}"
-    date_col = a.selectbox("Date", cols, index=guess_column(cols, "buchung", "datum", "date"), key=f"{key}_date")
-    amount_col = b.selectbox("Amount", cols, index=guess_column(cols, "betrag", "amount", "umsatz", "wert"), key=f"{key}_amount")
-    who_col = c.selectbox("Counterparty", cols, index=guess_column(cols, "empf", "auftrag", "name", "payee", "zahlungs"),
+    date_col = a.selectbox(t("Date"), cols, index=guess_column(cols, "buchung", "datum", "date"), key=f"{key}_date")
+    amount_col = b.selectbox(t("Amount"), cols, index=guess_column(cols, "betrag", "amount", "umsatz", "wert"), key=f"{key}_amount")
+    who_col = c.selectbox(t("Counterparty"), cols, index=guess_column(cols, "empf", "auftrag", "name", "payee", "zahlungs"),
                           key=f"{key}_who")
-    what_col = d.selectbox("Purpose", [None, *cols], format_func=lambda x: x or "None",
+    nothing = t("None")
+    what_col = d.selectbox(t("Purpose"), [None, *cols], format_func=lambda x: x or nothing,
                            index=(guess_column(cols, "zweck", "beschreibung", "purpose", "text", "memo") or -1) + 1,
                            key=f"{key}_what")
     e, f, g, h = st.columns(4)
-    account_name = e.text_input("Account name", value=Path(name).stem.replace("_", " ").replace("-", " ").title(),
+    account_name = e.text_input(t("Account name"), value=Path(name).stem.replace("_", " ").replace("-", " ").title(),
                                 key=f"{key}_name")
-    iban = f.text_input("IBAN (optional)", key=f"{key}_iban", help="Tells accounts apart if you add several")
-    known_balance = g.number_input("Balance (optional)", value=None, step=0.01, format="%.2f", key=f"{key}_bal",
-                                   help="Your balance on the given date, for the balance chart")
-    balance_day = h.date_input("on", value=None, format="DD.MM.YYYY", key=f"{key}_balday")
+    iban = f.text_input(t("IBAN (optional)"), key=f"{key}_iban", help=t("Tells accounts apart if you add several"))
+    known_balance = g.number_input(t("Balance (optional)"), value=None, step=0.01, format="%.2f", key=f"{key}_bal",
+                                   help=t("Your balance on the given date, for the balance chart"))
+    balance_day = h.date_input(t("on"), value=None, format="DD.MM.YYYY", key=f"{key}_balday")
     if not (date_col and amount_col and who_col):
-        st.caption("Pick the date, amount and counterparty columns to continue.")
+        st.caption(t("Pick the date, amount and counterparty columns to continue."))
         return None
     mapping = Mapping(date=date_col, amount=amount_col, counterparty=who_col, purpose=what_col,
-                      account=iban.replace(" ", ""), account_name=account_name.strip() or "Account")
+                      account=iban.replace(" ", ""), account_name=account_name.strip() or t("Account"))
     try:
         frame = map_columns(text, guess, mapping, name)
     except ValueError as exc:
-        st.error(f"That doesn't fit: {exc}. Check the date and amount columns.")
+        st.error(t("That doesn't fit: {error}. Check the date and amount columns.", error=exc))
         return None
     balance = None
     if known_balance is not None and balance_day:
@@ -781,19 +931,31 @@ def map_unknown(name: str, raw: bytes) -> tuple[pd.DataFrame, Balance | None] | 
     return frame, balance
 
 
+def language_switch() -> None:
+    def switch() -> None:
+        st.session_state["language"] = st.session_state["language_switch"]
+        st.query_params["lang"] = st.session_state["language"]
+
+    st.segmented_control(t("Language"), list(LANGUAGES), format_func=LANGUAGES.get, key="language_switch",
+                         default=language(), required=True, on_change=switch, label_visibility="collapsed",
+                         width="stretch")
+
+
 PAGES = {
-    "overview": st.Page(overview, title="Overview", icon=":material/insights:", default=True),
-    "spending": st.Page(spending, title="Spending", icon=":material/donut_small:", url_path="spending"),
-    "fixed": st.Page(fixed_costs, title="Fixed costs", icon=":material/event_repeat:", url_path="fixed-costs"),
-    "long": st.Page(long_view, title="Long view", icon=":material/timeline:", url_path="long-view"),
-    "anomalies": st.Page(anomalies_view, title="Anomalies", icon=":material/notification_important:", url_path="anomalies"),
-    "transactions": st.Page(transactions, title="Transactions", icon=":material/receipt_long:", url_path="transactions"),
-    "import": st.Page(import_view, title="Import", icon=":material/upload_file:", url_path="import"),
+    "overview": st.Page(overview, title=t("Overview"), icon=":material/insights:", default=True),
+    "spending": st.Page(spending, title=t("Spending"), icon=":material/donut_small:", url_path="spending"),
+    "fixed": st.Page(fixed_costs, title=t("Fixed costs"), icon=":material/event_repeat:", url_path="fixed-costs"),
+    "long": st.Page(long_view, title=t("Long view"), icon=":material/timeline:", url_path="long-view"),
+    "fire": st.Page(fire_view, title=t("FIRE"), icon=":material/local_fire_department:", url_path="fire"),
+    "anomalies": st.Page(anomalies_view, title=t("Anomalies"), icon=":material/notification_important:", url_path="anomalies"),
+    "transactions": st.Page(transactions, title=t("Transactions"), icon=":material/receipt_long:", url_path="transactions"),
+    "import": st.Page(import_view, title=t("Import"), icon=":material/upload_file:", url_path="import"),
 }
 
 if data.empty:  # nothing to show yet: the Import page is the way in
     with st.sidebar:
-        st.html(f'<div class="kb-brand"><b>Kontolupe</b><span>No accounts yet</span></div>')
+        st.html(f'<div class="kb-brand"><b>Kontolupe</b><span>{t("No accounts yet")}</span></div>')
+        language_switch()
     st.navigation([PAGES["import"]], position="hidden").run()
     st.stop()
 
@@ -805,7 +967,7 @@ if st.session_state.pop("after_import", False):
 today = date.today()
 options = A.periods(today)
 keys = ["last_month", "this_month", "last_week", "this_week", "d30", "d7", "month", "custom"]
-labels = {k: options[k].label for k in options} | {"month": "Pick a month", "custom": "Custom"}
+labels = {k: options[k].label for k in options} | {"month": t("Pick a month"), "custom": t("Custom")}
 months_available = A.months_with_data(data)
 
 # a click on a month asks for that month; apply it before the period chips are drawn
@@ -821,8 +983,8 @@ with st.sidebar:
     st.html(f'<div class="kb-brand"><b>Kontolupe</b><span>{html.escape(account_names)}</span></div>')
     links = st.container()
 
-    st.html('<p class="kb-side-label">Period</p>')
-    choice = st.pills("Period", keys, format_func=labels.get, key="period", required=True,
+    st.html(f'<p class="kb-side-label">{t("Period")}</p>')
+    choice = st.pills(t("Period"), keys, format_func=labels.get, key="period", required=True,
                       label_visibility="collapsed") or default
     if choice == "month":
         if st.session_state.get("focus_month") not in months_available:
@@ -835,19 +997,20 @@ with st.sidebar:
 
         at = months_available.index(st.session_state["focus_month"])
         nav = st.columns([1, 3, 1], vertical_alignment="center", gap="small")
-        nav[0].button("", icon=":material/chevron_left:", help="Previous month", on_click=step, args=(-1,),
+        nav[0].button("", icon=":material/chevron_left:", help=t("Previous month"), on_click=step, args=(-1,),
                       disabled=at == len(months_available) - 1, width="stretch")
-        nav[1].selectbox("Month", months_available, key="focus_month", format_func=lambda m: m.strftime("%b %Y"),
+        names = {m: month_short(m) for m in months_available}  # labels made now, in this run's language
+        nav[1].selectbox(t("Month"), months_available, key="focus_month", format_func=names.get,
                          label_visibility="collapsed")
-        nav[2].button("", icon=":material/chevron_right:", help="Next month", on_click=step, args=(1,),
+        nav[2].button("", icon=":material/chevron_right:", help=t("Next month"), on_click=step, args=(1,),
                       disabled=at == 0, width="stretch")
         period = A.month_period(st.session_state["focus_month"])
     elif choice == "custom":
         first, last = data["date"].min().date(), max(data["date"].max().date(), today)
-        picked_range = st.date_input("Custom range", value=(max(first, today - timedelta(days=89)), today),
+        picked_range = st.date_input(t("Custom range"), value=(max(first, today - timedelta(days=89)), today),
                                      min_value=first, max_value=last, format="DD.MM.YYYY", label_visibility="collapsed")
         if not (isinstance(picked_range, tuple) and len(picked_range) == 2):
-            st.caption("Pick an end date too.")
+            st.caption(t("Pick an end date too."))
             st.stop()
         period = A.custom_period(*picked_range)
     else:
@@ -856,9 +1019,9 @@ with st.sidebar:
     # by account number, so two accounts both called "Girokonto" stay apart; none picked means all of them
     labels = A.account_labels(dict(zip(data["account"], data["account_name"])))
     if len(labels) > 1:
-        st.html('<p class="kb-side-label">Accounts</p>')
-        picked = st.multiselect("Accounts", sorted(labels, key=labels.get), format_func=labels.get,
-                                label_visibility="collapsed", placeholder="All accounts combined")
+        st.html(f'<p class="kb-side-label">{t("Accounts")}</p>')
+        picked = st.multiselect(t("Accounts"), sorted(labels, key=labels.get), format_func=labels.get,
+                                label_visibility="collapsed", placeholder=t("All accounts combined"))
         if picked:
             data = data[data["account"].isin(picked)]
             balances = {k: v for k, v in balances.items() if k in picked}
@@ -866,13 +1029,14 @@ with st.sidebar:
     if demo_button("side_demo", width="stretch"):
         st.rerun()
 
-    files = file_count
-    uncategorised = int((data["category"] == "Uncategorised").sum())
-    st.html(f'<p class="kb-side-foot">{len(data):,} payments from {files} file{"s" * (files != 1)}, '.replace(",", ".")
-            + f'{data["date"].min():%-d %b %Y} to {data["date"].max():%-d %b %Y}. '
-            + (f"{uncategorised} still uncategorised. " if uncategorised else "")
-            + ("Kept in this session's memory only, never on disk.</p>" if ONLINE else
-               f'Kept in <code>{html.escape(shown(directory))}</code>.</p>'))
+    uncategorised = int((data["category"] == category("Uncategorised")).sum())
+    st.html('<p class="kb-side-foot">'
+            + t("{payments} from {files}, {span}.", payments=tn(len(data), "{n} payment", "{n} payments"),
+                files=tn(file_count, "{n} file", "{n} files"), span=span(data["date"].min().date(), data["date"].max().date()))
+            + " " + (tn(uncategorised, "{n} still uncategorised.", "{n} still uncategorised.") + " " if uncategorised else "")
+            + (t("Kept in this session's memory only, never on disk.") if ONLINE else
+               t("Kept in <code>{folder}</code>.", folder=html.escape(shown(directory)))) + "</p>")
+    language_switch()
 
 current = A.within(data, period)
 now = A.totals(current)

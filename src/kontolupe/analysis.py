@@ -8,7 +8,11 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
+from .i18n import day, month, pct, span, t
 from .parse import Balance
+
+# the nouns a period can have; anything else is a custom range of some days
+NOUNS = ("month", "week", "month so far", "week so far", "30 days", "7 days")
 
 
 @dataclass(frozen=True)
@@ -18,11 +22,27 @@ class Period:
     title: str        # shown as the headline, e.g. "November 2026"
     start: date
     end: date         # inclusive
-    noun: str         # "month", "week", "30 days" — used in sentences
+    noun: str         # "month", "week", "30 days" — picks the phrases below
 
     @property
     def days(self) -> int:
         return (self.end - self.start).days + 1
+
+    @property
+    def typical_phrase(self) -> str:
+        """'a typical month', what a period is compared with."""
+        return t(f"a typical {self.noun}") if self.noun in NOUNS else t("a typical {n} days", n=self.days)
+
+    @property
+    def before_phrase(self) -> str:
+        """'the month before', when there's no typical period yet."""
+        return t(f"the {self.noun} before") if self.noun in NOUNS else t("the {n} days before", n=self.days)
+
+    @property
+    def previous_phrase(self) -> str:
+        """'previous month', short, for the change under a figure."""
+        noun = self.noun.split()[0] if self.key not in ("d30", "d7", "custom") else "period"
+        return t(f"previous {noun}")
 
     def shift(self, n: int) -> "Period":
         """The comparable period n steps back (calendar-aware for months)."""
@@ -30,7 +50,7 @@ class Period:
             first = _add_months(self.start.replace(day=1), -n)
             last = _month_end(first)
             end = last if self.key != "this_month" else min(last, first.replace(day=min(self.end.day, last.day)))
-            return Period("month", self.label, first.strftime("%B %Y"), first, end, self.noun)
+            return Period("month", self.label, month(first), first, end, self.noun)
         step = 7 if self.key in ("last_week", "this_week") else self.days
         delta = timedelta(days=step * n)
         return Period(self.key, self.label, self.title, self.start - delta, self.end - delta, self.noun)
@@ -45,12 +65,6 @@ def _month_end(d: date) -> date:
     return _add_months(d, 1) - timedelta(days=1)
 
 
-def _span(start: date, end: date) -> str:
-    if start.year == end.year:
-        return f"{start:%-d %b} – {end:%-d %b %Y}"
-    return f"{start:%-d %b %Y} – {end:%-d %b %Y}"
-
-
 def periods(today: date) -> dict[str, Period]:
     this_month = today.replace(day=1)
     last_month = _add_months(this_month, -1)
@@ -58,19 +72,20 @@ def periods(today: date) -> dict[str, Period]:
     last_week = this_week - timedelta(days=7)
     d30, d7 = today - timedelta(days=29), today - timedelta(days=6)
     return {p.key: p for p in [
-        Period("last_month", "Last month", last_month.strftime("%B %Y"), last_month, this_month - timedelta(days=1), "month"),
-        Period("last_week", "Last week", f"Week {last_week.isocalendar().week}, {_span(last_week, this_week - timedelta(days=1))}",
+        Period("last_month", t("Last month"), month(last_month), last_month, this_month - timedelta(days=1), "month"),
+        Period("last_week", t("Last week"),
+               t("Week {week}, {span}", week=last_week.isocalendar().week, span=span(last_week, this_week - timedelta(days=1))),
                last_week, this_week - timedelta(days=1), "week"),
-        Period("d30", "Last 30 days", _span(d30, today), d30, today, "30 days"),
-        Period("d7", "Last 7 days", _span(d7, today), d7, today, "7 days"),
-        Period("this_month", "This month", f"{today:%B %Y} so far", this_month, today, "month so far"),
-        Period("this_week", "This week", f"This week, {_span(this_week, today)}", this_week, today, "week so far"),
+        Period("d30", t("Last 30 days"), span(d30, today), d30, today, "30 days"),
+        Period("d7", t("Last 7 days"), span(d7, today), d7, today, "7 days"),
+        Period("this_month", t("This month"), t("{month} so far", month=month(today)), this_month, today, "month so far"),
+        Period("this_week", t("This week"), t("This week, {span}", span=span(this_week, today)), this_week, today, "week so far"),
     ]}
 
 
 def month_period(first: date) -> Period:
     first = first.replace(day=1)
-    return Period("month", "Pick a month", first.strftime("%B %Y"), first, _month_end(first), "month")
+    return Period("month", t("Pick a month"), month(first), first, _month_end(first), "month")
 
 
 def months_with_data(data: pd.DataFrame) -> list[date]:
@@ -86,7 +101,7 @@ def months_with_data(data: pd.DataFrame) -> list[date]:
 
 
 def custom_period(start: date, end: date) -> Period:
-    return Period("custom", "Custom", _span(start, end), start, end, f"{(end - start).days + 1} days")
+    return Period("custom", t("Custom"), span(start, end), start, end, f"{(end - start).days + 1} days")
 
 
 def within(data: pd.DataFrame, period: Period) -> pd.DataFrame:
@@ -379,33 +394,38 @@ def insights(data: pd.DataFrame, period: Period, cats: pd.DataFrame, recurring_l
         up = cats.sort_values("diff", ascending=False).iloc[0]
         down = cats.sort_values("diff").iloc[0]
         if up["diff"] > 25:
-            notes.append(f"**{up['category']}** ran {eur(up['diff'])} above a typical {period.noun} ({eur(up['spent'])} vs. {eur(up['typical'])}).")
+            notes.append(t("**{category}** ran {diff} above {typical} ({spent} vs. {usual}).", category=up["category"],
+                           diff=eur(up["diff"]), typical=period.typical_phrase, spent=eur(up["spent"]), usual=eur(up["typical"])))
         if down["diff"] < -25:
-            notes.append(f"**{down['category']}** came in {eur(-down['diff'])} below usual.")
+            notes.append(t("**{category}** came in {diff} below usual.", category=down["category"], diff=eur(-down["diff"])))
 
     if len(spend):
         big = spend.loc[spend["amount"].idxmin()]
         share = -big["amount"] / max(spending_amount(frame).sum(), 1)
-        notes.append(f"Largest payment: **{big['merchant']}**, {eur(-big['amount'])} on {big['date']:%-d %b}, {share:.0%} of all spending.")
+        notes.append(t("Largest payment: **{merchant}**, {amount} on {day}, {share} of all spending.", merchant=big["merchant"],
+                       amount=eur(-big["amount"]), day=day(big["date"]), share=pct(share)))
 
         seen_before = set(data[data["date"].dt.date < period.start]["merchant"])
         if seen_before:
             new = spend[~spend["merchant"].isin(seen_before)]
             if len(new):
                 names = new.groupby("merchant")["amount"].sum().sort_values().index[:3]
-                notes.append(f"New this {period.noun.split()[0]}: {', '.join(f'**{n}**' for n in names)}"
-                             f"{' and others' if new['merchant'].nunique() > 3 else ''}.")
+                listed = ", ".join(f"**{n}**" for n in names)
+                notes.append(t("New in this period: {names} and others.", names=listed) if new["merchant"].nunique() > 3
+                             else t("New in this period: {names}.", names=listed))
 
         top = (-spend["amount"]).groupby(spend["merchant"]).agg(["sum", "count"]).sort_values("sum", ascending=False)
         frequent = top[top["count"] >= 3]
         if len(frequent):
             name, row = frequent.index[0], frequent.iloc[0]
-            notes.append(f"Most frequent: **{name}**, {int(row['count'])} payments adding up to {eur(row['sum'])}.")
+            notes.append(t("Most frequent: **{merchant}**, {n} payments adding up to {total}.", merchant=name,
+                           n=int(row["count"]), total=eur(row["sum"])))
 
     changed = [r for r in recurring_list if r.active and r.changed and r.last_date >= period.start]
     for r in changed[:2]:
-        direction = "up" if r.last > r.typical else "down"
-        notes.append(f"**{r.merchant}** charged {eur(r.last)}, {direction} from the usual {eur(r.typical)}.")
+        text = ("**{merchant}** charged {last}, up from the usual {usual}." if r.last > r.typical else
+                "**{merchant}** charged {last}, down from the usual {usual}.")
+        notes.append(t(text, merchant=r.merchant, last=eur(r.last), usual=eur(r.typical)))
     return notes
 
 
@@ -415,3 +435,68 @@ def eur(value: float, decimals: int | None = None) -> str:
         decimals = 0 if abs(value) >= 1000 else 2
     text = f"{abs(value):,.{decimals}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
     return f"{"−" if value < 0 else ""}{text}\u00a0€"
+
+
+# --- financial independence: what you spend in a year, what that takes invested, and how long to get there
+
+# what a lean life still pays for (by the English names in rules.toml)
+ESSENTIALS = ("Housing", "Groceries", "Utilities", "Insurance", "Health", "Mobility", "Phone & internet",
+              "Kids & school", "Fees & taxes")
+
+
+@dataclass
+class Fire:
+    months: list[date]          # the full months it's based on, oldest first
+    per_month: pd.DataFrame     # month, income, spending, net, rate
+    income: float               # per year
+    spending: float             # per year
+    essentials: float           # per year, the essential categories only
+    by_category: pd.Series      # per year, largest first
+
+    @property
+    def savings(self) -> float:
+        return self.income - self.spending
+
+    @property
+    def rate(self) -> float | None:
+        return self.savings / self.income if self.income > 0 else None
+
+
+def fire(data: pd.DataFrame, today: date, essentials: set[str], window: int = 12) -> Fire | None:
+    """Income and spending over the last full months, scaled to a year (needs at least three months)."""
+    months = full_months(data, today)[-window:]
+    if len(months) < 3:
+        return None
+    start, end = months[0], _month_end(months[-1])
+    frame = data[(data["date"].dt.date >= start) & (data["date"].dt.date <= end)]
+    per_month = monthly(frame).set_index("month").reindex(pd.to_datetime(months), fill_value=0.0)
+    per_month["net"] = per_month["income"] - per_month["spending"]
+    per_month["rate"] = (per_month["net"] / per_month["income"].where(per_month["income"] > 0)).astype(float)
+    scale = 12 / len(months)
+    spend = frame[frame["kind"] == "spending"]
+    by_category = ((-spend["amount"]).groupby(spend["category"]).sum() * scale).sort_values(ascending=False)
+    return Fire(months, per_month.rename_axis("month").reset_index(), float(per_month["income"].sum() * scale),
+                float(per_month["spending"].sum() * scale),
+                float(by_category[by_category.index.isin(essentials)].sum()), by_category[by_category > 0])
+
+
+def years_to(target: float, invested: float, saving: float, real_return: float) -> float | None:
+    """Years until invested savings reach the target, saving a fixed amount a year at a steady real return."""
+    if invested >= target:
+        return 0.0
+    if saving <= 0 and (invested <= 0 or real_return <= 0):
+        return None
+    if real_return == 0:
+        return (target - invested) / saving
+    growth = (target * real_return + saving) / (invested * real_return + saving)
+    return float(np.log(growth) / np.log1p(real_return)) if growth > 0 else None
+
+
+def years_by_rate(rate: float, withdrawal: float, real_return: float) -> float | None:
+    """Years to financial independence from nothing, for a savings rate alone: the classic table."""
+    if rate <= 0:
+        return None
+    if rate >= 1:
+        return 0.0
+    # spending (1 - rate) of income needs (1 - rate) / withdrawal invested; each year adds rate
+    return years_to((1 - rate) / withdrawal, 0.0, rate, real_return)

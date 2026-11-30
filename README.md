@@ -4,6 +4,8 @@
 
 [![Try the demo in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/)
 
+English · [**Deutsch ↓**](#auf-deutsch)
+
 Kontolupe (German for *account magnifier*) turns the CSV exports from your online banking into a clear
 overview of your finances: what came in, what went out, where it went, what's fixed every month and what
 looks odd. It runs on your own computer. There's no account, no cloud, no bank login and no tracking.
@@ -21,8 +23,8 @@ their servers, and earn money by selling you contracts. Kontolupe is the opposit
 - **Private by design.** Your files are read on your computer and stay there. The app contacts no server
   at all, not even for fonts, and you can check that in your browser's network tab.
 - **A more complete overview.** Running result through the month, a fixed-costs radar, a cushion figure
-  ("how much do I need on the 1st to never go below zero?"), month-to-month spread per year, a spending heatmap
-  and anomaly detection, all explained in plain sentences.
+  ("how much do I need on the 1st to never go below zero?"), month-to-month spread per year, a spending heatmap,
+  anomaly detection and a FIRE view, all explained in plain sentences, in English or German.
 - **Simple to run and to understand.** One command to start. Your data is a folder of CSV files; your edits
   are one JSON file next to them. Nothing to migrate, nothing to lose.
 - **Open source.** Read the code, change the rules, keep it forever.
@@ -74,12 +76,29 @@ Add a new export whenever you like: overlapping exports are fine, duplicates are
 
 ### Which banks?
 
-- **DKB**: current and older (before 2023) CSV exports are read directly.
-  In online banking: *Konto → Umsätze → pick a period → Exportieren → CSV*.
-- **Any other bank**: drop the CSV on the Import page and say once which column is the date, the amount, the
-  counterparty and the purpose. Kontolupe saves it as a *Kontolupe CSV* (below), which it always reads.
+These exports are read directly; the Import page tells you where each bank hides its CSV export.
 
-Pull requests that add a bank's layout to [`parse.py`](src/kontolupe/parse.py) are very welcome.
+| Bank | Notes |
+|---|---|
+| **DKB** | current and older (before 2023) exports, with balance |
+| **ING** | with balance when the export includes the *Saldo* line |
+| **Sparkasse**, **LBBW/BW-Bank** | *CSV-CAMT V2* (best) and *CSV-MT940*; pending bookings are marked |
+| **Volksbank, Raiffeisenbank, Sparda, PSD, GLS** | the Atruvia export, with balance after each booking |
+| **Deutsche Bank, Postbank, norisbank** | current and older layout, *Soll/Haben* columns, with balance |
+| **Commerzbank** | current and older layout |
+| **N26** | current and older layout |
+| **C24**, **Vivid** | |
+| **comdirect**, **Revolut** | from published descriptions, not yet tested with a real export: please report what goes wrong |
+
+**Any other bank**: drop the CSV on the Import page and say once which column is the date, the amount, the
+counterparty and the purpose. Kontolupe saves it as a *Kontolupe CSV* (below), which it always reads.
+
+**Add a bank yourself**: each layout is a short entry in [`banks.toml`](src/kontolupe/banks.toml): which
+columns identify it, which column holds the date, amount and counterparty, and where the IBAN and balance are.
+Put a `banks.toml` with your own entries in your data folder and Kontolupe tries them first. Pull requests that
+add a layout to the built-in file are very welcome; a few made-up rows in the bank's shape for the tests help.
+
+PayPal isn't on the list on purpose: its payments show up again in your bank account, so they would count twice.
 
 ### Several accounts
 
@@ -89,8 +108,8 @@ savings account can live in the same data folder.
 
 - **Pick accounts in the sidebar**: choose one or several, or leave the picker empty to see all accounts
   combined. Every view and period follows your choice.
-- **Same names, still apart**: two accounts that are both called "Girokonto" show up as
-  "Girokonto …4821" and "Girokonto …0617".
+- **Same names, still apart**: accounts carry their bank's name ("ING Girokonto", "DKB Girokonto"), and two
+  that are still called the same show up as "DKB Girokonto …4821" and "DKB Girokonto …0617".
 - **Per-account balances**: the balance chart draws a line per account, and an overdraft is flagged for the
   account it happened in.
 - **Moves between your accounts** are sorted as *Transfers*, which stay out of income and spending, so
@@ -106,13 +125,32 @@ savings account can live in the same data folder.
 | **Spending** | Where did it go? Categories against a typical month, merchants inside each category, spending per day and its pace. |
 | **Fixed costs** | What's spoken for before you buy anything? Subscriptions and contracts found automatically, with price changes and payments that stopped. |
 | **Long view** | How do months compare? Income and spending per month, the spread of months per year, your balance over time, a weekday heatmap. |
+| **FIRE** | How far is financial independence? Savings rate over the last 12 months, your FIRE number (and a lean one for essentials only), years to get there, what 100 € a month less spending changes, your biggest levers, and how many months your balance covers. |
 | **Anomalies** | What looks wrong? Unusual amounts, double charges, payments or salary that didn't arrive, new subscriptions, price changes, overdrafts, returned debits. Mark one as fine and it won't be flagged again. |
 | **Transactions** | Search everything, change a payment's category or a merchant's name right in the table. |
 | **Import** | Add exports, preview them, map columns for other banks, remove files. |
 
 Every period works with every view: last month, this month, last or this week, the last 30 or 7 days,
 any single month, or a custom range. With several accounts, pick the ones to look at in the sidebar, or
-leave it empty to see them all combined.
+leave it empty to see them all combined. The language switch at the bottom of the sidebar shows everything in
+English or German; it starts in your browser's language, and `?lang=de` in a link picks German.
+
+### The FIRE view
+
+For the financial-independence crowd: it looks at your last 12 full months (at least three), independent of
+the period in the sidebar.
+
+- **Savings rate**: income minus spending, as a share of income, per month and over the year. Money moved to
+  savings or a broker (Trade Republic, Scalable, ETF savings plans, and so on: the *Investments* category)
+  counts as kept, not spent.
+- **FIRE number**: a year's spending divided by your withdrawal rate (3–4 %, 3.5 % by default), and a *lean*
+  number for essentials only: housing, groceries, utilities, insurance, health, mobility, phone, kids, fees.
+- **Years to FI**: from what you've invested so far, what you save a year and a real return you pick (5 % by
+  default). The inputs are kept in `edits.json`.
+- **Levers**: what 100 € a month less spending does to the number and the date, your three biggest
+  categories as a share of the FIRE number, how much of your spending is fixed, and how many months your
+  balance would cover.
+- **The classic table**: years to financial independence by savings rate, from nothing, with yours marked.
 
 <table>
   <tr>
@@ -143,8 +181,9 @@ stations, streaming services, insurers and so on.
 data/
 ├── 30-11-2026_Umsatzliste_Girokonto.csv   your exports, as downloaded
 ├── sparkasse.kontolupe.csv                another bank's export, after mapping its columns
-├── edits.json                             your categories, names and "looks fine" marks
-└── rules.toml                             optional: your own categorisation rules
+├── edits.json                             your categories, names, "looks fine" marks and FIRE inputs
+├── rules.toml                             optional: your own categorisation rules
+└── banks.toml                             optional: your own bank layouts
 ```
 
 ### Kontolupe CSV
@@ -175,6 +214,71 @@ The `balance` line is optional: with it, Kontolupe can draw your balance over ti
 - The Import page "uploads" from your browser to the Kontolupe process, which runs on the same machine or
   one you chose.
 
+## Auf Deutsch
+
+**Sieh, wohin dein Geld geht, ohne deine Bankdaten irgendwem zu geben.**
+
+[![Demo auf Deutsch ausprobieren](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/?lang=de)
+
+Kontolupe macht aus den CSV-Exporten deines Onlinebankings eine klare Übersicht deiner Finanzen: was reinkam,
+was rausging, wohin es ging, was jeden Monat fest verplant ist und was auffällt. Es läuft auf deinem eigenen
+Computer. Kein Konto, keine Cloud, kein Bank-Login, kein Tracking. Die ganze Oberfläche gibt es auf Deutsch
+und Englisch.
+
+**Warum noch eine Finanz-App?** Apps wie Finanzguru geben einen guten Überblick, wollen dafür aber deinen
+Bank-Login, speichern deine Umsätze auf ihren Servern und verdienen an vermittelten Verträgen. Kontolupe liest
+nur Dateien, die du selbst herunterlädst, und schickt nichts irgendwohin: nicht einmal Schriften werden
+nachgeladen, das kannst du im Netzwerk-Tab deines Browsers prüfen. Kontolupe gehört weder zu Finanzguru noch
+zu einer Bank.
+
+### Ausprobieren
+
+Mit [uv](https://docs.astral.sh/uv/getting-started/installation/) startet ein Befehl Kontolupe mit
+erfundenen Daten unter <http://localhost:8501>:
+
+```sh
+uvx --from git+https://github.com/nicococo/kontolupe kontolupe --demo
+```
+
+Oder [online auf Streamlit Community Cloud](https://kontolupe.streamlit.app/?lang=de): Dort bleiben
+hochgeladene Dateien nur im Speicher deiner Sitzung, nichts wird auf die Festplatte geschrieben, andere sehen
+nichts davon, und alles ist weg, sobald du den Tab schließt. Es ist trotzdem ein fremder Server, also nimm für
+deine echten Umsätze lieber die lokale Version.
+
+### Mit deinen eigenen Daten
+
+```sh
+git clone https://github.com/nicococo/kontolupe
+cd kontolupe
+uv run kontolupe                          # liest ./data
+uv run kontolupe --data ~/Dokumente/Finanzen
+```
+
+Beim ersten Start öffnet sich die Import-Seite. Zieh deinen CSV-Export hinein, prüf die Vorschau und füg ihn
+hinzu. Überlappende Exporte sind kein Problem, doppelte Buchungen werden erkannt.
+
+**Direkt gelesen werden**: DKB, ING, Sparkasse (CSV-CAMT V2 und CSV-MT940, auch LBBW/BW-Bank), Volksbank,
+Raiffeisenbank, Sparda, PSD und GLS, Deutsche Bank, Postbank und norisbank, Commerzbank, N26, C24 und Vivid;
+comdirect und Revolut nach veröffentlichten Beschreibungen, noch ohne echten Test. **Jede andere Bank** geht
+auch: Kontolupe fragt einmal, welche Spalte was ist. Eigene Formate kannst du in einer `banks.toml` in deinem
+Datenordner beschreiben.
+
+### Was drin ist
+
+- **Übersicht**: Ausgaben und Einnahmen in einem Satz, das laufende Ergebnis Tag für Tag, der Puffer, den du
+  am Monatsanfang brauchst, um nie ins Minus zu rutschen, und ein paar Hinweise in Klartext.
+- **Ausgaben**: Kategorien im Vergleich zu einem typischen Monat, Händler in jeder Kategorie, Ausgaben pro Tag.
+- **Fixkosten**: Abos und Verträge, automatisch gefunden, mit Preisänderungen und beendeten Zahlungen.
+- **Langzeit**: Monate im Vergleich, die Streuung pro Jahr, dein Kontostand über die Zeit, ein Wochenrhythmus.
+- **FIRE**: deine Sparquote der letzten 12 Monate, deine FIRE-Zahl (und eine Lean-FIRE-Zahl nur für das
+  Nötigste), wie viele Jahre es noch dauert, was 100 € weniger Ausgaben im Monat bringen, deine größten Hebel
+  und wie viele Monate dein Kontostand als Notgroschen reicht. Überweisungen an Broker und ETF-Sparpläne zählen
+  als gespart, nicht als ausgegeben.
+- **Auffälligkeiten**: ungewöhnliche Beträge, doppelte Abbuchungen, ausgebliebene Zahlungen oder Gehälter,
+  neue Abos, Preisänderungen, Überziehungen, Rücklastschriften.
+- **Buchungen**: alles durchsuchen, Kategorien und Händlernamen direkt in der Tabelle ändern.
+- **Mehrere Konten**: wähle links eines, mehrere oder alle zusammen.
+
 ## Development
 
 ```sh
@@ -184,17 +288,18 @@ uv run kontolupe --demo          # look at it
 uv run python -m kontolupe.demo examples   # write another made-up account's exports
 ```
 
-The code is small and plain: [`parse.py`](src/kontolupe/parse.py) reads exports,
-[`categorize.py`](src/kontolupe/categorize.py) applies rules, [`edits.py`](src/kontolupe/edits.py) layers your
+The code is small and plain: [`parse.py`](src/kontolupe/parse.py) reads exports in the layouts of
+[`banks.toml`](src/kontolupe/banks.toml), [`categorize.py`](src/kontolupe/categorize.py) applies rules, [`edits.py`](src/kontolupe/edits.py) layers your
 edits on top, [`analysis.py`](src/kontolupe/analysis.py) and [`anomalies.py`](src/kontolupe/anomalies.py) do the
 maths, [`charts.py`](src/kontolupe/charts.py) draws with Plotly, and [`app.py`](src/kontolupe/app.py) is the
-Streamlit app. Built with [Streamlit](https://streamlit.io), [pandas](https://pandas.pydata.org) and
+Streamlit app. Text is written in English in the code and translated in [`de.py`](src/kontolupe/de.py) through
+[`i18n.py`](src/kontolupe/i18n.py); a test fails when a German translation is missing. Built with [Streamlit](https://streamlit.io), [pandas](https://pandas.pydata.org) and
 [Plotly](https://plotly.com/python/).
 
 ### Roadmap
 
 - Run entirely in the browser with [stlite](https://github.com/whitphx/stlite) (no install, still no server)
-- More bank layouts out of the box
+- More bank layouts out of the box (Consorsbank, Trade Republic, …), checked against real exports
 - Direct, local bank sync via FinTS
 
 ## Changelog
