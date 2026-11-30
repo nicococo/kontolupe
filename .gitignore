@@ -15,3 +15,5 @@ build/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+.coverage
+coverage.json

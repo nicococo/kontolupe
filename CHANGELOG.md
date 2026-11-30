@@ -18,11 +18,25 @@ All notable changes to Kontolupe are listed here. The format follows
 - **FIRE view**: savings rate over the last 12 full months, FIRE and lean FIRE number, years to financial
   independence from your own inputs, the savings-rate table, and the levers that move it.
 - An *Investments* category for transfers to brokers and ETF savings plans: counted as saved, not spent.
+- **Fixed costs**, much extended: share of regular income, what's left after fixed costs, a monthly reserve for
+  payments that come only a few times a year, and tabs for a calendar of when in the month they go out (with
+  paydays), the next 30 days, what they actually cost each month with their share of income, the yearly cost per
+  category, a price history per contract and your regular income. The list is an editable table: correct a
+  payment's name, category, rhythm or amount, delete a row to leave it out, add a row for a cost your exports
+  can't show, or add one from your payments that the detection missed.
+- **Suggestions** on the Transactions page: a category for uncategorised merchants learned from the ones you've
+  sorted, merchants to merge under one name, and merchants to put in their main category. One click to apply or
+  ignore, or a whole group at once.
+
+- Continuous integration on GitHub Actions (Python 3.12 to 3.14) with a test coverage badge; tests for the
+  command line.
 
 ### Changed
 
 - Accounts carry their bank's name ("ING Girokonto"), so accounts at different banks are told apart at a glance.
 - Income rules now come before spending rules: a salary paid by a clinic was sorted as health spending.
+- Recurring payments are found per payee, not per shown name: rent, Hausgeld and a garage that a rule all calls
+  "Rent" are now three fixed costs instead of one mixed series that was never recognised.
 - Bookings of 0,00 € (bank notices such as account statements) are left out.
 - Demo households always earn at least what they spend.
 

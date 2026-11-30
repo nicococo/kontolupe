@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .i18n import category
+from .i18n import category, merchant
 
 LEGAL_FORMS = re.compile(
     r"\b(gmbh|ag|se|kg|ab|b\.?\s?v\.?|e\.?\s?v\.?|s\.?\s?a\.?\s?r\.?\s?l\.?|s\.?c\.?a\.?|ltd|inc|mbh|& co\.?)(?=\W|$)",
@@ -40,7 +40,7 @@ def load_rules(path: Path) -> Rules:
         Rule(
             category=category(r["category"]),
             pattern=re.compile(r["match"], re.IGNORECASE),
-            merchant=category(r["merchant"]) if r.get("merchant") else None,
+            merchant=merchant(r["merchant"]) if r.get("merchant") else None,
             direction=r.get("direction"),
         )
         for r in config.get("rule", [])

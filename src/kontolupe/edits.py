@@ -7,7 +7,8 @@ then the first matching rule. Merchant renames apply to every payment to that me
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+import secrets
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import pandas as pd
@@ -24,23 +25,53 @@ class Edits:
     transactions: dict[str, dict] = field(default_factory=dict)   # payment id -> {"category"}
     dismissed: list[str] = field(default_factory=list)            # anomalies you marked as fine
     fire: dict = field(default_factory=dict)                      # the FIRE page's inputs: invested, withdrawal, return
+    not_fixed: list[str] = field(default_factory=list)            # recurring payments that aren't fixed costs to you
+    fixed: dict[str, dict] = field(default_factory=dict)          # fixed costs you changed or added: id -> {"name", ...}
+    ignored: list[str] = field(default_factory=list)              # suggestions on the Transactions page you turned down
 
     @classmethod
     def load(cls, path: Path | None) -> "Edits":
         if path is None or not path.exists():
             return cls(path)
         raw = json.loads(path.read_text(encoding="utf-8") or "{}")
-        return cls(path, raw.get("categories", []), raw.get("merchants", {}), raw.get("transactions", {}),
-                   raw.get("dismissed", []), raw.get("fire", {}))
+        return cls(path, **{f.name: raw[f.name] for f in fields(cls) if f.name != "path" and f.name in raw})
 
     def save(self) -> None:
         if self.path is None:
             return
-        payload = {"categories": self.categories, "merchants": self.merchants, "transactions": self.transactions,
-                   "dismissed": self.dismissed, "fire": self.fire}
+        payload = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "path"}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
+
+    def change_fixed(self, idents: list[str], table: dict, rhythms: dict[str, str], day: int) -> bool:
+        """Take in what was done to the fixed-costs table: `table` holds its edited, added and deleted rows,
+        `idents` says which fixed cost each row is, `rhythms` maps the rhythms as shown to as stored.
+        A new row counts once it has a name and an amount. Says whether anything changed."""
+        added = [row for row in table.get("added_rows", []) if row.get("name") and row.get("amount")]
+        if not (table.get("edited_rows") or table.get("deleted_rows") or added):
+            return False
+        for index, change in table.get("edited_rows", {}).items():
+            entry = self.fixed.setdefault(idents[int(index)], {})
+            if change.get("name"):
+                entry["name"] = change["name"].strip()
+            if change.get("category"):
+                entry["category"] = stored(change["category"])
+            if change.get("rhythm") in rhythms:
+                entry["cadence"] = rhythms[change["rhythm"]]
+            if change.get("amount") is not None:
+                entry["amount"] = float(change["amount"])
+        for row in added:
+            self.fixed[f"manual:{secrets.token_hex(4)}"] = {
+                "name": row["name"].strip(), "amount": float(row["amount"]), "cadence": rhythms.get(row.get("rhythm"), "monthly"),
+                "category": stored(row.get("category") or "Uncategorised"), "day": day}
+        for index in table.get("deleted_rows", []):
+            ident = idents[int(index)]
+            if ident.startswith("manual:"):
+                self.fixed.pop(ident, None)  # one you added: gone
+            elif ident not in self.not_fixed:
+                self.not_fixed.append(ident)  # a detected one: left out, and can be taken back
+        return True
 
     def set_transaction_category(self, tx_id: str, category: str, rule_category: str) -> None:
         if category == rule_category:  # back to what the rules say: forget the override

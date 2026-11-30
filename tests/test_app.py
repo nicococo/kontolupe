@@ -1,8 +1,11 @@
 """The whole app, run headless: every page in English and German, with two demo accounts, and no error."""
 
+from datetime import date
+
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from kontolupe import analysis as A
 from kontolupe import i18n
 
 APP = str(__import__("pathlib").Path(__file__).parents[1] / "src/kontolupe/app.py")
@@ -30,4 +33,28 @@ def test_every_page_runs(lang, monkeypatch):
         open_page(at, page)
         assert not at.exception, (page, at.exception)
     assert len(at.multiselect[0].options) == 2
+
+    # every tab of the fixed costs, and leaving one payment out of them
+    open_page(at, "fixed-costs")
+    labels = [tab.label for tab in at.tabs]
+    for label in labels:
+        at.session_state["fixed_tab"] = label
+        at.run()
+        assert not at.exception, (label, at.exception)
+        assert at.get("plotly_chart") or label == labels[-1], label  # every tab but the income list draws a chart
+    at.session_state["fixed_tab"] = labels[0]
+    at.run()
+    i18n.set_language(lang)  # the ids are made from category names in the page's language
+    biggest = max(A.recurring(at.session_state["loaded"][0], date.today()), key=lambda r: r.yearly_cost)
+    leave_out = f"{biggest.key}|{i18n.stored(biggest.category)}"
+    i18n.set_language("en")
+    at.multiselect(key="not_fixed_0").set_value([leave_out]).run()
+    assert not at.exception
+    assert at.session_state["edits"].not_fixed == [leave_out]
+
+    # adding a fixed cost from your payments: the form fills in the rest
+    before = len(at.session_state["edits"].fixed)
+    next(b for b in at.button if (b.key or "").startswith("FormSubmitter:add_fixed")).click().run()
+    assert not at.exception, at.exception
+    assert len(at.session_state["edits"].fixed) == before + 1
     assert not i18n.MISSING

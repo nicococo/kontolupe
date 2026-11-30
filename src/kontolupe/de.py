@@ -156,8 +156,10 @@ DE: dict[str, str] = {
 
     # --- fixed costs
     "Nothing recurring yet": "Noch nichts Wiederkehrendes",
-    "This needs at least three payments to the same place, so add a few months of exports.":
-        "Dafür braucht es mindestens drei Zahlungen an dieselbe Stelle, also füge ein paar Monate Exporte hinzu.",
+    "This needs at least three payments to the same place, so add a few months of exports. Or add your fixed costs "
+    "yourself, below.":
+        "Dafür braucht es mindestens drei Zahlungen an dieselbe Stelle, also füge ein paar Monate Exporte hinzu. "
+        "Oder trag deine Fixkosten unten selbst ein.",
     "{amount} a month is spoken for": "{amount} im Monat sind schon verplant",
     "That's before you buy anything: {yearly} a year across {n} payments that repeat at a steady rhythm, found automatically.":
         "Das ist, bevor du irgendetwas kaufst: {yearly} im Jahr über {n} Zahlungen in festem Rhythmus, automatisch gefunden.",
@@ -179,6 +181,79 @@ DE: dict[str, str] = {
     "quarterly": "vierteljährlich",
     "half-yearly": "halbjährlich",
     "yearly": "jährlich",
+
+    "Fixed costs a month": "Fixkosten im Monat",
+    "Share of regular income": "Anteil am festen Einkommen",
+    "of {amount} a month": "von {amount} im Monat",
+    "no regular income found": "kein festes Einkommen gefunden",
+    "Left after fixed costs": "Übrig nach Fixkosten",
+    "a month, for everything else": "im Monat für alles andere",
+    "Put aside a month": "Monatlich zurücklegen",
+    "for {n} payment that comes a few times a year": "für {n} Zahlung, die nur ein paarmal im Jahr kommt",
+    "for {n} payments that come a few times a year": "für {n} Zahlungen, die nur ein paarmal im Jahr kommen",
+    "everything comes monthly": "alles kommt monatlich",
+    "List": "Liste",
+    "Calendar": "Kalender",
+    "History": "Verlauf",
+    "Regular income": "Feste Einnahmen",
+    "Price history": "Preisverlauf",
+    "{n} charges since {first}.": "{n} Abbuchungen seit {first}.",
+    "The price changed once.": "Der Preis hat sich einmal geändert.",
+    "The price changed {n} times.": "Der Preis hat sich {n}-mal geändert.",
+    "The price never changed.": "Der Preis hat sich nie geändert.",
+    "Left out of your fixed costs": "Nicht als Fixkosten gezählt",
+    "Add from your payments": "Aus deinen Zahlungen hinzufügen",
+    "Add as fixed cost": "Als Fixkosten hinzufügen",
+    "Added {name}": "{name} hinzugefügt",
+    "Fixed costs saved": "Fixkosten gespeichert",
+    "Payee": "Empfänger",
+    "Leave empty for the usual amount of its payments": "Leer lassen für den üblichen Betrag seiner Zahlungen",
+    "as its payments": "wie seine Zahlungen",
+    "{name}: {n} payment of {amount}, on {day}": "{name}: {n} Zahlung über {amount}, am {day}",
+    "{name}: {n} payments, usually {amount}, last on {day}": "{name}: {n} Zahlungen, meist {amount}, zuletzt am {day}",
+    "added by you": "von dir hinzugefügt",
+    "changed by you": "von dir geändert",
+    "No payments of its own in your exports.": "Keine eigenen Zahlungen in deinen Exporten.",
+    "Change a cell to correct a payment, delete a row to leave it out of your fixed costs, or add a row at the "
+    "bottom for one your exports can’t show, like rent paid from another account.":
+        "Ändere eine Zelle, um eine Zahlung zu korrigieren, lösche eine Zeile, um sie nicht als Fixkosten zu zählen, "
+        "oder füge unten eine Zeile hinzu für etwas, das deine Exporte nicht zeigen, etwa Miete von einem anderen Konto.",
+    "Leave these out of your fixed costs": "Diese nicht als Fixkosten zählen",
+    "For payments that repeat but that you don't see as fixed, like a weekly market. They stay in your spending, "
+    "just not in the fixed costs. Take one out of this list to count it again.":
+        "Für Zahlungen, die sich wiederholen, die du aber nicht als fest siehst, etwa der Wochenmarkt. Sie bleiben "
+        "in deinen Ausgaben, nur nicht in den Fixkosten. Nimm eine aus dieser Liste, um sie wieder zu zählen.",
+    "When in the month your monthly payments go out, with the running total. The dotted lines are your paydays.":
+        "Wann im Monat deine monatlichen Zahlungen abgehen, mit der laufenden Summe. Die gepunkteten Linien sind "
+        "deine Zahltage.",
+    "Half of it has gone out by day {day} of the month.": "Die Hälfte ist bis zum {day}. des Monats abgebucht.",
+    "Your biggest income only comes on day {day}, so that money has to be in the account already.":
+        "Deine größte Einnahme kommt erst am {day}., dieses Geld muss also schon auf dem Konto sein.",
+    "No monthly payments.": "Keine monatlichen Zahlungen.",
+    "The next 30 days": "Die nächsten 30 Tage",
+    "overdue?": "überfällig?",
+    "{total} in {n} payments.": "{total} in {n} Zahlungen.",
+    "Nothing expected in the next 30 days.": "In den nächsten 30 Tagen ist nichts zu erwarten.",
+    "Payments a few times a year: put aside {amount} a month and they're covered.":
+        "Zahlungen, die nur ein paarmal im Jahr kommen: Leg {amount} im Monat zurück, dann sind sie gedeckt.",
+    "next around {day}": "nächste etwa am {day}",
+    "Needs at least two full months of exports.": "Braucht mindestens zwei volle Monate an Exporten.",
+    "about the same as at the start": "etwa so viel wie am Anfang",
+    "{change} more than at the start": "{change} mehr als am Anfang",
+    "{change} less than at the start": "{change} weniger als am Anfang",
+    "What your fixed costs actually came to each month, and their share of that month's income. "
+    "Lately {late} a month, {trend}.":
+        "Was deine Fixkosten jeden Monat tatsächlich gekostet haben, und ihr Anteil an den Einnahmen des Monats. "
+        "Zuletzt {late} im Monat, {trend}.",
+    "The fixed costs per category, per year and per month. Hover for the payments inside.":
+        "Die Fixkosten pro Kategorie, pro Jahr und pro Monat. Zeig auf einen Balken für die Zahlungen darin.",
+    "Income that comes at a steady rhythm: {amount} a month.": "Einnahmen in festem Rhythmus: {amount} im Monat.",
+    "No regular income found yet.": "Noch keine festen Einnahmen gefunden.",
+    "Running total": "Laufende Summe",
+    "By day {x}: %{customdata}": "Bis zum {x}.: %{customdata}",
+    "Share of income": "Anteil am Einkommen",
+    "Share of income: %{customdata}": "Anteil am Einkommen: %{customdata}",
+    "mo": "Monat",
 
     # --- long view
     "A typical month costs {amount}": "Ein typischer Monat kostet {amount}",
@@ -408,6 +483,29 @@ DE: dict[str, str] = {
         "Neue Kategorien zählen als Ausgaben. Wähle sie im Tab Zahlungen oder Händler.",
     "Add category": "Hinzufügen",
     "{name} already exists": "{name} gibt es schon",
+
+    "Suggestions": "Vorschläge",
+    "The Suggestions tab has {n} idea for tidying up.": "Unter Vorschläge gibt es {n} Idee zum Aufräumen.",
+    "The Suggestions tab has {n} ideas for tidying up.": "Unter Vorschläge gibt es {n} Ideen zum Aufräumen.",
+    "Nothing to tidy up right now. New ideas come as you add exports and sort payments.":
+        "Gerade gibt es nichts aufzuräumen. Neue Ideen kommen, wenn du Exporte hinzufügst und Zahlungen sortierst.",
+    "Applied {n} suggestion": "{n} Vorschlag übernommen",
+    "Applied {n} suggestions": "{n} Vorschläge übernommen",
+    "A category for merchants without one, learned from the payments you've already sorted":
+        "Eine Kategorie für Händler ohne, gelernt aus den Zahlungen, die du schon sortiert hast",
+    "Merchants that look like the same one, to show under one name":
+        "Händler, die nach demselben aussehen, unter einem Namen zusammenfassen",
+    "Merchants whose payments ended up in several categories, to put in their main one":
+        "Händler, deren Zahlungen in mehreren Kategorien gelandet sind, in ihre Hauptkategorie legen",
+    "Apply {n}": "{n} übernehmen",
+    "Apply all {n}": "Alle {n} übernehmen",
+    "**{name}** to **{category}**: {payments}, {amount}.": "**{name}** nach **{category}**: {payments}, {amount}.",
+    "Like {examples}.": "Wie {examples}.",
+    "**{names}** as **{target}**: {payments}.": "**{names}** als **{target}**: {payments}.",
+    "All payments to **{name}** in **{category}**, where most of them are. Now also in {others}.":
+        "Alle Zahlungen an **{name}** nach **{category}**, wo die meisten schon sind. Bisher auch in {others}.",
+    "Apply": "Übernehmen",
+    "Ignore": "Ignorieren",
 
     # --- import
     "In this online version, files you add and changes you make stay in this session's memory on the server only. "

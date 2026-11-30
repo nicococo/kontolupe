@@ -130,3 +130,57 @@ def test_spending_per_month_only_counts_full_months():
     assert list(months["month"].dt.date) == [date(2025, 12, 1), date(2026, 1, 1)]
     assert list(months["spending"]) == [400.0, 300.0]
     assert list(months["year"]) == [2025, 2026]
+
+
+def test_fixed_costs_calendar_reserve_and_history():
+    from kontolupe.analysis import due_day, fixed_history, next_due, recurring, reserve, upcoming
+    rows = [(f"2026-{m:02d}-03", -1000.0, "Landlord", "Housing", "spending") for m in range(1, 11)] \
+        + [(f"2026-{m:02d}-15", -55.08, "Rundfunk", "Utilities", "spending") for m in (1, 4, 7, 10)] \
+        + [(f"2026-{m:02d}-28", 3000.0, "Employer", "Salary", "income") for m in range(1, 11)]
+    data = frame(rows)
+    today = date(2026, 10, 20)
+    items = recurring(data, today)
+    rent = next(r for r in items if r.merchant == "Landlord")
+    fee = next(r for r in items if r.merchant == "Rundfunk")
+    assert (due_day(rent), next_due(rent)) == (3, date(2026, 11, 3))
+    assert (fee.cadence, next_due(fee)) == ("quarterly", date(2027, 1, 15))  # the usual day, not 91 days on
+    assert [(d, r.merchant) for d, r in upcoming(items, today)] == [(date(2026, 11, 3), "Landlord")]
+    put_aside, rare = reserve(items)
+    assert round(put_aside, 2) == round(55.08 * 4 / 12, 2) and [r.merchant for r in rare] == ["Rundfunk"]
+    history = fixed_history(data, items, today)
+    assert history.set_index("month").loc["2026-04-01", "Utilities"] == 55.08
+    assert history["income"].iloc[-1] == 3000.0
+
+
+def test_one_name_many_payees_are_separate_fixed_costs():
+    # a rule calls all three "Rent": the rent, the Hausgeld and a garage, each monthly at its own amount
+    rows = [(f"2026-{m:02d}-{day:02d}", amount, "Rent", "Housing", "spending", payee)
+            for m in range(1, 11) for payee, amount, day in (("Landlord", -1885.5, 1), ("WEG Hausgeld", -441.0, 2),
+                                                               ("Garagen GbR", -238.5, 3))]
+    data = pd.DataFrame(rows, columns=["date", "amount", "merchant", "category", "kind", "counterparty"])
+    data["date"] = pd.to_datetime(data["date"])
+    found = A.recurring(data, date(2026, 10, 20))
+    assert sorted((r.merchant, r.typical) for r in found) == [
+        ("Rent (Garagen GbR)", 238.5), ("Rent (Landlord)", 1885.5), ("Rent (WEG Hausgeld)", 441.0)]
+    assert {r.key for r in found} == {"Landlord", "WEG Hausgeld", "Garagen GbR"}
+
+
+def test_your_changes_to_fixed_costs():
+    from kontolupe.analysis import fixed_costs, fixed_id, next_due, recurring
+    rows = [(f"2026-{m:02d}-03", -1000.0, "Landlord", "Housing", "spending") for m in range(1, 11)] \
+        + [(f"2026-{m:02d}-15", -9.99, "Streamer", "Subscriptions", "spending") for m in range(1, 11)] \
+        + [("2026-06-20", -120.0, "Club", "Leisure", "spending"), ("2026-09-20", -120.0, "Club", "Leisure", "spending")]
+    data, today = frame(rows), date(2026, 10, 20)
+    found = recurring(data, today)
+    rent, stream = (next(r for r in found if r.merchant == m) for m in ("Landlord", "Streamer"))
+    changes = {
+        fixed_id(rent): {"name": "Rent", "amount": 1100.0},
+        "manual:club": {"name": "Club", "payee": "Club", "amount": 120.0, "cadence": "quarterly", "category": "Leisure"},
+        "manual:cash": {"name": "Cleaner", "amount": 200.0, "cadence": "monthly", "day": 25, "category": "Housing"},
+    }
+    mine = {r.merchant: r for r in fixed_costs(found, changes, [fixed_id(stream)], data, today)}
+    assert set(mine) == {"Rent", "Club", "Cleaner"}                       # the streamer is left out
+    assert (mine["Rent"].typical, mine["Rent"].yearly_cost) == (1100.0, 13200.0)
+    assert (mine["Club"].last_date, next_due(mine["Club"])) == (date(2026, 9, 20), date(2026, 12, 20))
+    assert (mine["Cleaner"].last_date, mine["Cleaner"].next_date) == (date(2026, 9, 25), date(2026, 10, 25))
+    assert fixed_id(mine["Rent"]) == fixed_id(rent)                         # an edit doesn't change how it's remembered

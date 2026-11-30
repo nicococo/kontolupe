@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
 
-from .i18n import day, month, pct, span, t
+from .categorize import clean_merchant
+from .i18n import category as shown_category
+from .i18n import day, month, pct, span, stored, t
 from .parse import Balance
 
 # the nouns a period can have; anything else is a custom range of some days
@@ -322,23 +325,26 @@ class Recurring:
     changed: bool        # last amount differs noticeably from the usual one
     active: bool         # seen within roughly one cycle
     yearly_cost: float
-    key: str = ""        # the merchant as the bank calls it
+    key: str = ""        # the other side as the bank calls it: one series of payments
     dates: tuple = ()    # every charge, oldest first
     period_days: float = 30.4
+    ident: str = ""      # how your changes to it are remembered, see fixed_id
 
 
 CADENCES = [("weekly", 7, 2), ("monthly", 30.4, 6), ("quarterly", 91, 12), ("half-yearly", 182, 20), ("yearly", 365, 30)]
 PER_YEAR = {"weekly": 52, "monthly": 12, "quarterly": 4, "half-yearly": 2, "yearly": 1}
+LENGTH = {name: length for name, length, _ in CADENCES}
 
 
 def recurring(data: pd.DataFrame, today: date, kind: str = "spending") -> list[Recurring]:
     """Payments to (or, with kind="income", from) the same merchant at a steady interval with a steady amount."""
     sign = -1 if kind == "spending" else 1
     out = data[(data["kind"] == kind) & (data["amount"] * sign > 0)]
-    if "merchant_key" not in out:
-        out = out.assign(merchant_key=out["merchant"])
+    out = out.assign(payee=payee(out))
     found = []
-    for (merchant, category), group in out.groupby(["merchant", "category"]):
+    # by whom the bank says is paid, not the name shown: a rule may call rent, Hausgeld and a garage all "Rent"
+    for (key, category), group in out.groupby(["payee", "category"]):
+        merchant = group["merchant"].mode().iat[0]
         # several charges on one day (e.g. two school fees) count as one charge
         per_day = (sign * group["amount"]).groupby(group["date"].dt.normalize()).sum().sort_index()
         if len(per_day) < 3:
@@ -365,9 +371,142 @@ def recurring(data: pd.DataFrame, today: date, kind: str = "spending") -> list[R
             changed=flat and abs(amounts[-1] - typical) > max(0.5, typical * 0.03),
             active=(today - last_date).days <= length * 1.5 + 5,
             yearly_cost=typical * PER_YEAR[name],
-            key=group["merchant_key"].iloc[0], dates=tuple(d.date() for d in per_day.index), period_days=length,
+            key=key, dates=tuple(d.date() for d in per_day.index), period_days=length,
         ))
+    # several series under one shown name: say who each one goes to. Running ones only need it among themselves;
+    # a stopped one (often the same contract under the payee's old name) gets it next to a running one
+    running = Counter(r.merchant for r in found if r.active)
+    named = Counter(r.merchant for r in found)
+    for r in found:
+        clash = running[r.merchant] > 1 if r.active else named[r.merchant] > 1
+        who = clean_merchant(r.key)
+        if clash and who.lower() != r.merchant.lower():
+            r.merchant = f"{r.merchant} ({who})"
     return sorted(found, key=lambda r: (not r.active, -r.yearly_cost))
+
+
+def payee(data: pd.DataFrame) -> pd.Series:
+    """The other side of each payment as the bank names it (the shown merchant, where the bank names none)."""
+    if "counterparty" not in data:
+        return data["merchant"]
+    return data["counterparty"].where(data["counterparty"].str.strip() != "", data["merchant"])
+
+
+MONTHLY_OR_MORE = ("weekly", "monthly")  # the rest comes a few times a year and needs money put aside
+
+
+def due_day(r: Recurring) -> int:
+    """The day of the month a payment usually comes on."""
+    return int(np.median([d.day for d in r.dates]))
+
+
+def _after(r: Recurring, d: date) -> date:
+    """The charge after one on d: a week later, or so many months later on the usual day of the month."""
+    if r.cadence == "weekly":
+        return d + timedelta(days=7)
+    return _on_day(_add_months(d, round(r.period_days / 30.4)), due_day(r))
+
+
+def next_due(r: Recurring) -> date:
+    """When the next charge is expected, by the calendar rather than a fixed number of days."""
+    return _after(r, r.last_date)
+
+
+def upcoming(items: list[Recurring], today: date, days: int = 30) -> list[tuple[date, Recurring]]:
+    """Every payment expected from today on for the next days, oldest first; overdue ones come first."""
+    out = []
+    for r in items:
+        if not r.active:
+            continue
+        due = next_due(r)
+        if due < today:
+            out.append((due, r))  # should have come already
+            due = _after(r, due)
+        while due <= today + timedelta(days=days):
+            if due >= today:
+                out.append((due, r))
+            due = _after(r, due)
+    return sorted(out, key=lambda x: (x[0], -x[1].typical))
+
+
+def _on_day(d: date, day: int) -> date:
+    return d.replace(day=min(day, _month_end(d).day))
+
+
+def fixed_id(r: Recurring) -> str:
+    """A detected payment is remembered by its payee and category (as stored, so in any language); yours by its own id."""
+    return r.ident or f"{r.key}|{stored(r.category)}"
+
+
+def fixed_costs(found: list[Recurring], changes: dict[str, dict], left_out: list[str], data: pd.DataFrame,
+                today: date) -> list[Recurring]:
+    """The detected recurring payments with your changes: some left out, some edited, some you added yourself."""
+    out = []
+    for r in found:
+        ident = fixed_id(r)
+        if ident not in left_out:
+            out.append(_changed(replace(r, ident=ident), changes.get(ident, {})))
+    out += [_added(ident, entry, data, today) for ident, entry in changes.items() if ident.startswith("manual:")]
+    return sorted(out, key=lambda r: (not r.active, -r.yearly_cost))
+
+
+def _changed(r: Recurring, change: dict) -> Recurring:
+    if not change:
+        return r
+    rhythm = change.get("cadence", r.cadence)
+    amount = float(change.get("amount", r.typical))
+    out = replace(r, merchant=change.get("name") or r.merchant,
+                  category=shown_category(change["category"]) if change.get("category") else r.category,
+                  cadence=rhythm, typical=amount, period_days=LENGTH[rhythm], yearly_cost=amount * PER_YEAR[rhythm],
+                  changed=r.changed and "amount" not in change)  # an amount you set is the price from now on
+    return replace(out, next_date=next_due(out))
+
+
+def _added(ident: str, entry: dict, data: pd.DataFrame, today: date) -> Recurring:
+    """A fixed cost you added: tied to a payee's payments, or on a day of the month you gave."""
+    rhythm = entry.get("cadence", "monthly")
+    amount = float(entry.get("amount", 0.0))
+    dates: tuple = ()
+    if entry.get("payee"):
+        paid = data[(payee(data) == entry["payee"]) & (data["amount"] < 0)]
+        dates = tuple(sorted(set(paid["date"].dt.date)))
+    if not dates:  # nothing in your exports: assume it was last paid on its day, this month or last
+        this_month = _on_day(today, int(entry.get("day", 1)))
+        dates = (this_month if this_month <= today else _on_day(_add_months(today, -1), int(entry.get("day", 1))),)
+    r = Recurring(merchant=entry.get("name") or entry.get("payee") or "?", category=shown_category(entry.get("category", "Uncategorised")),
+                  cadence=rhythm, typical=amount, last=amount, last_date=dates[-1], next_date=dates[-1],
+                  count=len(dates) if entry.get("payee") else 0, changed=False,
+                  active=not entry.get("payee") or (today - dates[-1]).days <= LENGTH[rhythm] * 1.5 + 5,
+                  yearly_cost=amount * PER_YEAR[rhythm], key=entry.get("payee") or ident, dates=dates,
+                  period_days=LENGTH[rhythm], ident=ident)
+    return replace(r, next_date=next_due(r))
+
+
+def fixed_history(data: pd.DataFrame, items: list[Recurring], today: date) -> pd.DataFrame:
+    """What the recurring payments actually cost in each full month, by category, next to that month's income."""
+    picked = {r.key: r.category for r in items}  # by payee, under the category it has here, which you may have changed
+    spend = data[(data["kind"] == "spending") & (data["amount"] < 0)]
+    who = payee(spend)
+    spend, who = spend[who.isin(picked)], who[who.isin(picked)]
+    months = pd.to_datetime(full_months(data, today))
+    month = spend["date"].dt.to_period("M").dt.to_timestamp()
+    table = (-spend["amount"]).groupby([month, who.map(picked).rename("category")]).sum().unstack(fill_value=0.0)
+    table = table.reindex(months, fill_value=0.0).rename_axis("month")
+    income = monthly(data).set_index("month")["income"].reindex(months, fill_value=0.0)
+    return table.assign(income=income.values).reset_index()
+
+
+def reserve(items: list[Recurring]) -> tuple[float, list[Recurring]]:
+    """What to put aside each month for the payments that come only a few times a year, and those payments."""
+    rare = [r for r in items if r.active and r.cadence not in MONTHLY_OR_MORE]
+    return sum(r.yearly_cost for r in rare) / 12, sorted(rare, key=next_due)
+
+
+def price_history(data: pd.DataFrame, r: Recurring) -> pd.DataFrame:
+    """Every charge of one recurring payment: date and amount."""
+    rows = data[(payee(data) == r.key) & (data["kind"] == "spending") & (data["amount"] < 0)]
+    per_day = (-rows["amount"]).groupby(rows["date"].dt.normalize()).sum().sort_index()
+    return per_day.rename("amount").rename_axis("date").reset_index()
 
 
 def weekday_profile(data: pd.DataFrame, weeks: int = 26, today: date | None = None) -> pd.DataFrame:

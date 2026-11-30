@@ -10,6 +10,7 @@ import argparse
 import html
 import os
 import re
+import secrets
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -18,11 +19,12 @@ import streamlit as st
 
 from kontolupe import analysis as A
 from kontolupe import charts as C
+from kontolupe import suggest as S
 from kontolupe.anomalies import detect
 from kontolupe.categorize import categorize, load_rules
 from kontolupe.edits import Edits, all_categories, apply
 from kontolupe.i18n import (LANGUAGES, category, day, language, month, month_name, month_short, number, pct, set_language,
-                            span, t, tn)
+                            span, stored, t, tn)
 from kontolupe.parse import (Balance, Bank, Mapping, latest_balances, load_banks, load_directory, load_files, map_columns,
                              read_statement, sniff, to_kontolupe_csv, with_keys)
 
@@ -335,27 +337,97 @@ def spending() -> None:
                 st.plotly_chart(C.pace(pace_now, pace_typical, period, ink), config=C.CONFIG, width="stretch")
 
 
-def fixed_costs() -> None:
-    if not fixed:
-        heading(t("Nothing recurring yet"), t("This needs at least three payments to the same place, so add a few months of exports."), "")
+def fixed_editor() -> None:
+    """The fixed costs as a table you can change: edit a cell, delete a row to leave it out, add one at the bottom."""
+    rhythms = {c: t(c) for c in A.PER_YEAR}  # stored -> shown
+    rows = sorted(fixed, key=lambda r: (not r.active, -r.yearly_cost))
+
+    def note(r: A.Recurring) -> str:
+        if r.ident.startswith("manual:"):
+            return t("added by you")
+        if not r.active:
+            return t("stopped?")
+        if r.changed:
+            return ("▲ " if r.last > r.typical else "▼ ") + A.eur(r.last)
+        return t("changed by you") if r.ident in edits.fixed else ""
+
+    table = pd.DataFrame({
+        "ident": [r.ident for r in rows], "name": [r.merchant for r in rows], "category": [r.category for r in rows],
+        "rhythm": [rhythms[r.cadence] for r in rows], "amount": [r.typical for r in rows],
+        "yearly": [r.yearly_cost for r in rows], "last": [r.last_date if r.count else None for r in rows],
+        "next": [A.next_due(r) if r.active else None for r in rows], "note": [note(r) for r in rows],
+    })
+    version = st.session_state.get("fixed_version", 0)
+    key = f"fixed_editor_{version}"
+    kinds = list(dict.fromkeys(spending_order + list(table["category"])))
+    st.data_editor(
+        table, key=key, num_rows="dynamic", hide_index=True, width="stretch", height=min(42 + 35 * (len(table) + 1), 640),
+        column_order=["name", "category", "rhythm", "amount", "yearly", "last", "next", "note"],
+        disabled=["yearly", "last", "next", "note"],
+        column_config={
+            "name": st.column_config.TextColumn(t("Payment"), width="medium", required=True),
+            "category": st.column_config.SelectboxColumn(t("Category"), options=kinds, width="medium", required=True),
+            "rhythm": st.column_config.SelectboxColumn(t("Rhythm"), options=list(rhythms.values()), width="small", required=True),
+            "amount": st.column_config.NumberColumn(t("Usually"), format="%.2f €", min_value=0.0, width="small", required=True),
+            "yearly": st.column_config.NumberColumn(t("Per year"), format="%.0f €", width="small"),
+            "last": st.column_config.DateColumn(t("Last paid"), format="DD.MM.YYYY", width="small"),
+            "next": st.column_config.DateColumn(t("Next expected"), format="DD.MM.YYYY", width="small"),
+            "note": st.column_config.TextColumn("", width="small"),
+        },
+    )
+    st.html(f'<p class="kb-caption">{t("Change a cell to correct a payment, delete a row to leave it out of your fixed costs, or add a row at the bottom for one your exports can’t show, like rent paid from another account.")}</p>')
+    state = st.session_state.get(key, {})
+    back = {shown: stored_name for stored_name, shown in rhythms.items()}
+    if not edits.change_fixed(list(table["ident"]), state, back, today.day):
+        return  # nothing yet, or a new row still being filled in
+    edits.save()
+    st.session_state["fixed_version"] = version + 1
+    st.toast(t("Fixed costs saved"))
+    st.rerun()
+
+
+def add_fixed_from_payments() -> None:
+    """For what the detection missed, e.g. only two payments so far: pick the payee, the rest is filled in."""
+    spend = data[(data["kind"] == "spending") & (data["amount"] < 0)]
+    who = A.payee(spend)
+    taken = {r.key for r in fixed}
+    payees = (spend.assign(who=who)[~who.isin(taken)].groupby("who")
+              .agg(name=("merchant", lambda m: m.mode().iat[0]), n=("amount", "size"), usual=("amount", "median"),
+                   kind=("category", lambda c: c.mode().iat[0]), last=("date", "max"))
+              .sort_values(["n", "last"], ascending=False).head(300))
+    if payees.empty:
         return
-    active = [r for r in fixed if r.active]
-    monthly_fixed = sum(r.yearly_cost for r in active) / 12
-    stopped = len(fixed) - len(active)
-    heading(t("{amount} a month is spoken for", amount=out(monthly_fixed)),
-            t("That's before you buy anything: {yearly} a year across {n} payments that repeat at a steady rhythm, "
-              "found automatically.", yearly=A.eur(monthly_fixed * 12, 0), n=len(active))
-            + (" " + tn(stopped, "{n} greyed out at the bottom looks like it has stopped.",
-                        "{n} greyed out at the bottom look like they've stopped.") if stopped else ""),
-            t("Everything in your exports"))
+    labels = {p: tn(int(row["n"]), "{name}: {n} payment of {amount}, on {day}", "{name}: {n} payments, usually {amount}, last on {day}",
+                    name=row["name"], amount=A.eur(-row["usual"]), day=day(row["last"], year=True))
+              for p, row in payees.iterrows()}
+    rhythms = {c: t(c) for c in A.PER_YEAR}
+    with st.form("add_fixed", border=False):
+        picked = st.selectbox(t("Payee"), list(labels), format_func=labels.get)
+        a, b, c = st.columns(3)
+        rhythm = a.selectbox(t("Rhythm"), list(rhythms), index=1, format_func=rhythms.get)
+        amount = b.number_input(t("Amount"), value=None, min_value=0.0, step=1.0, format="%.2f",
+                                help=t("Leave empty for the usual amount of its payments"))
+        kind = c.selectbox(t("Category"), [None, *spending_order], format_func=lambda k, auto=t("as its payments"): k or auto)
+        if st.form_submit_button(t("Add as fixed cost"), icon=":material/add:"):
+            row = payees.loc[picked]
+            edits.fixed[f"manual:{secrets.token_hex(4)}"] = {
+                "name": row["name"], "payee": picked, "amount": float(amount if amount else -row["usual"]),
+                "cadence": rhythm, "category": stored(kind or row["kind"])}
+            edits.save()
+            st.session_state["fixed_version"] = st.session_state.get("fixed_version", 0) + 1
+            st.toast(t("Added {name}", name=row["name"]))
+            st.rerun()
+
+
+def recurring_table(items: list[A.Recurring]) -> str:
     rows = []
-    for r in sorted(fixed, key=lambda r: (not r.active, -r.yearly_cost)):
+    for r in sorted(items, key=lambda r: (not r.active, -r.yearly_cost)):
         flag = ""
         if r.changed:
             change = (t("▲ price up to {amount}", amount=A.eur(r.last)) if r.last > r.typical else
                       t("▼ price down to {amount}", amount=A.eur(r.last)))
             flag = f'<span class="kb-flag">{change}</span>'
-        nxt = day(r.next_date) if r.active else t("stopped?")
+        nxt = day(A.next_due(r)) if r.active else t("stopped?")
         rows.append(
             f'<tr class="{"" if r.active else "inactive"}"><td class="name">{html.escape(r.merchant)}{flag}</td>'
             f'<td>{html.escape(r.category)}</td><td>{t(r.cadence)}</td><td class="num">{A.eur(r.typical)}</td>'
@@ -363,8 +435,149 @@ def fixed_costs() -> None:
         )
     head = "".join(f'<th{" class=num" if n in ("Usually", "Per year") else ""}>{t(n)}</th>'
                    for n in ("Payment", "Category", "Rhythm", "Usually", "Per year", "Last paid", "Next expected"))
-    st.html(f'<div class="kb-scroll"><table class="kb-fixed"><thead><tr>{head}</tr></thead>'
+    return (f'<div class="kb-scroll"><table class="kb-fixed"><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def fixed_costs() -> None:
+    if not fixed:
+        heading(t("Nothing recurring yet"), t("This needs at least three payments to the same place, so add a few months "
+                                              "of exports. Or add your fixed costs yourself, below."), "")
+        fixed_editor()
+        with st.expander(t("Add from your payments"), expanded=True):
+            add_fixed_from_payments()
+        return
+    active = [r for r in fixed if r.active]
+    monthly_fixed = sum(r.yearly_cost for r in active) / 12
+    stopped = len(fixed) - len(active)
+    earnings = [r for r in A.recurring(data, today, "income") if r.active]
+    regular_income = sum(r.yearly_cost for r in earnings) / 12
+    put_aside, rare = A.reserve(fixed)
+    heading(t("{amount} a month is spoken for", amount=out(monthly_fixed)),
+            t("That's before you buy anything: {yearly} a year across {n} payments that repeat at a steady rhythm, "
+              "found automatically.", yearly=A.eur(monthly_fixed * 12, 0), n=len(active))
+            + (" " + tn(stopped, "{n} greyed out at the bottom looks like it has stopped.",
+                        "{n} greyed out at the bottom look like they've stopped.") if stopped else ""),
+            t("Everything in your exports"))
+    figs = [
+        figure(t("Fixed costs a month"), A.eur(monthly_fixed, 0), tn(len(active), "{n} payment", "{n} payments")),
+        figure(t("Share of regular income"), pct(monthly_fixed / regular_income) if regular_income else "–",
+               t("of {amount} a month", amount=A.eur(regular_income, 0)) if regular_income else t("no regular income found")),
+        figure(t("Left after fixed costs"), A.eur(regular_income - monthly_fixed, 0) if regular_income else "–",
+               t("a month, for everything else") if regular_income else ""),
+        figure(t("Put aside a month"), A.eur(put_aside, 0),
+               tn(len(rare), "for {n} payment that comes a few times a year", "for {n} payments that come a few times a year")
+               if rare else t("everything comes monthly")),
+    ]
+    st.html(f'<div class="kb-figures">{"".join(figs)}</div>')
+
+    list_tab, calendar_tab, history_tab, category_tab, income_tab = tabs(
+        [t("List"), t("Calendar"), t("History"), t("By category"), t("Regular income")], "fixed_tab")
+    if list_tab.open:
+        with list_tab:
+            fixed_editor()
+            version = st.session_state.get("fixed_version", 0)
+            with st.expander(t("Add from your payments")):
+                add_fixed_from_payments()
+            with st.expander(t("Left out of your fixed costs")):
+                every = {A.fixed_id(r): f"{r.merchant} · {r.category}" for r in sorted(recurring, key=lambda r: r.merchant)}
+
+                def keep() -> None:
+                    edits.not_fixed[:] = st.session_state[f"not_fixed_{version}"]
+                    edits.save()
+
+                st.multiselect(t("Leave these out of your fixed costs"), list(every), format_func=every.get,
+                               key=f"not_fixed_{version}", default=[i for i in edits.not_fixed if i in every], on_change=keep,
+                               help=t("For payments that repeat but that you don't see as fixed, like a weekly market. "
+                                      "They stay in your spending, just not in the fixed costs. Take one out of this "
+                                      "list to count it again."))
+            st.html(f'<p class="kb-side-label" style="margin-top:1.6rem">{t("Price history")}</p>')
+            names = {r.ident: f"{r.merchant} · {r.category}" for r in sorted(fixed, key=lambda r: -r.yearly_cost)}
+            first = next((r.ident for r in fixed if r.changed), next(iter(names), None))
+            if first:
+                picked = st.selectbox(t("Payment"), list(names), index=list(names).index(first), format_func=names.get,
+                                      label_visibility="collapsed", key=f"price_pick_{version}")
+                r = next(r for r in fixed if r.ident == picked)
+                charges = A.price_history(data, r)
+                if charges.empty:
+                    st.caption(t("No payments of its own in your exports."))
+                else:
+                    steps = int((charges["amount"].diff().abs() > charges["amount"].shift().abs().clip(lower=25) * 0.02).sum())
+                    st.html('<p class="kb-caption">' + t("{n} charges since {first}.", n=len(charges),
+                                                          first=day(charges["date"].iloc[0], year=True)) + " "
+                            + (tn(steps, "The price changed once.", "The price changed {n} times.") if steps
+                               else t("The price never changed.")) + "</p>")
+                    st.plotly_chart(C.price_history(charges, ink), config=C.CONFIG, width="stretch")
+    if calendar_tab.open:
+        with calendar_tab:
+            cl, cr = st.columns([7, 5], gap="large")
+            monthly_items = [r for r in active if r.cadence == "monthly"]
+            with cl:
+                st.html(f'<p class="kb-caption">{t("When in the month your monthly payments go out, with the running total. The dotted lines are your paydays.")}</p>')
+                if monthly_items:
+                    paydays = [(A.due_day(r), r.merchant[:16]) for r in earnings if r.cadence == "monthly"]
+                    st.plotly_chart(C.fixed_calendar(monthly_items, paydays, ink, spending_order), config=C.CONFIG,
+                                    width="stretch")
+                    total = sum(r.typical for r in monthly_items)
+                    half = next(d for d in range(1, 32) if sum(r.typical for r in monthly_items if A.due_day(r) <= d) >= total / 2)
+                    note = t("Half of it has gone out by day {day} of the month.", day=half)
+                    biggest = max((r for r in earnings if r.cadence == "monthly"), key=lambda r: r.typical, default=None)
+                    if biggest and A.due_day(biggest) > half:
+                        note += " " + t("Your biggest income only comes on day {day}, so that money has to be in the "
+                                        "account already.", day=A.due_day(biggest))
+                    st.html(f'<p class="kb-caption">{note}</p>')
+                else:
+                    st.caption(t("No monthly payments."))
+            with cr:
+                coming = A.upcoming(active, today)
+                st.html(f'<p class="kb-caption">{t("The next 30 days")}</p>')
+                if coming:
+                    body = "".join(
+                        f'<tr><td>{day(d)}{" <span class=kb-flag>" + t("overdue?") + "</span>" if d < today else ""}</td>'
+                        f'<td class="name">{html.escape(r.merchant)}</td><td class="num">{A.eur(r.typical)}</td></tr>'
+                        for d, r in coming)
+                    st.html(f'<table class="kb-fixed"><tbody>{body}</tbody></table>'
+                            f'<p class="kb-caption" style="margin-top:.6rem">'
+                            + t("{total} in {n} payments.", total=A.eur(sum(r.typical for _, r in coming), 0), n=len(coming))
+                            + "</p>")
+                else:
+                    st.caption(t("Nothing expected in the next 30 days."))
+                if rare:
+                    st.html(f'<p class="kb-caption" style="margin-top:1.4rem">'
+                            + t("Payments a few times a year: put aside {amount} a month and they're covered.",
+                                amount=A.eur(put_aside, 0)) + "</p>"
+                            + "".join(f'<p class="kb-file-facts">{html.escape(r.merchant)}: {A.eur(r.typical)} {t(r.cadence)}, '
+                                      + t("next around {day}", day=day(A.next_due(r))) + "</p>" for r in rare))
+    if history_tab.open:
+        with history_tab:
+            history_fixed = A.fixed_history(data, fixed, today)
+            if len(history_fixed) < 2:
+                st.caption(t("Needs at least two full months of exports."))
+            else:
+                parts = [c for c in history_fixed.columns if c not in ("month", "income")]
+                totals = history_fixed[parts].sum(axis=1)
+                early, late = totals.head(3).mean(), totals.tail(3).mean()
+                change = late / early - 1 if early else 0
+                trend = (t("about the same as at the start") if abs(change) < 0.03 else
+                         t("{change} more than at the start", change=pct(change)) if change > 0 else
+                         t("{change} less than at the start", change=pct(-change)))
+                st.html('<p class="kb-caption">'
+                        + t("What your fixed costs actually came to each month, and their share of that month's income. "
+                            "Lately {late} a month, {trend}.", late=A.eur(late, 0), trend=trend) + "</p>")
+                st.plotly_chart(C.fixed_history(history_fixed, ink, spending_order), config=C.CONFIG, width="stretch")
+    if category_tab.open:
+        with category_tab:
+            st.html(f'<p class="kb-caption">{t("The fixed costs per category, per year and per month. Hover for the payments inside.")}</p>')
+            if active:
+                st.plotly_chart(C.fixed_by_category(active, ink, spending_order), config=C.CONFIG, width="stretch")
+    if income_tab.open:
+        with income_tab:
+            if earnings:
+                st.html('<p class="kb-caption">' + t("Income that comes at a steady rhythm: {amount} a month.",
+                                                      amount=A.eur(regular_income, 0)) + "</p>")
+                st.html(recurring_table(earnings))
+            else:
+                st.caption(t("No regular income found yet."))
 
 
 def long_view() -> None:
@@ -538,11 +751,14 @@ def open_month(first: date) -> None:
 def transactions() -> None:
     selected = st.session_state.get("category")
     uncategorised = int((current["category"] == category("Uncategorised")).sum())
+    tidy = S.suggestions(data, category("Uncategorised"), spending_order, set(edits.ignored), edits.merchants)
     heading(tn(len(current), "{n} payment", "{n} payments"), t("Change a category or a merchant's name right in the table.") + " "
             + (t("Changes are kept for this session only.") if ONLINE else
                t("Changes are saved to <code>edits.json</code> next to your CSV files."))
             + (" " + tn(uncategorised, "{n} in this period still needs a category.", "{n} in this period still need a category.")
-               if uncategorised else ""))
+               if uncategorised else "")
+            + (" " + tn(len(tidy), "The Suggestions tab has {n} idea for tidying up.", "The Suggestions tab has {n} ideas for tidying up.")
+               if tidy else ""))
     query = st.text_input(t("Search"), placeholder=t("Search merchant or purpose"), label_visibility="collapsed",
                           icon=":material/search:")
     categories_all = all_categories(rules, edits)
@@ -558,7 +774,12 @@ def transactions() -> None:
         st.rerun()
 
     version = st.session_state.get("edit_version", 0)
-    pay_tab, merchant_tab, category_tab = tabs([t("Payments"), t("Merchants"), t("Categories")], "tx_tab")
+    pay_tab, merchant_tab, category_tab, tidy_tab = tabs([t("Payments"), t("Merchants"), t("Categories"), t("Suggestions")],
+                                                         "tx_tab")
+
+    if tidy_tab.open:
+        with tidy_tab:
+            suggestions_view(tidy)
 
     if pay_tab.open:
         with pay_tab:
@@ -678,6 +899,59 @@ def transactions() -> None:
                             saved()
                         else:
                             st.toast(t("{name} already exists", name=new_category.strip()))
+
+
+def suggestions_view(tidy: list[S.Suggestion]) -> None:
+    """One click to take or turn down each idea; a whole group at once when they're all good."""
+    if not tidy:
+        st.caption(t("Nothing to tidy up right now. New ideas come as you add exports and sort payments."))
+        return
+
+    def take(*picked: S.Suggestion) -> None:
+        for s in picked:
+            for key in s.keys:
+                if s.kind == "merge":
+                    edits.set_merchant(key, name=s.target)
+                else:
+                    edits.set_merchant(key, category=s.target)
+        edits.save()
+        st.session_state["edit_version"] = st.session_state.get("edit_version", 0) + 1
+        st.toast(tn(len(picked), "Applied {n} suggestion", "Applied {n} suggestions"))
+
+    def drop(s: S.Suggestion) -> None:
+        edits.ignored.append(s.id)
+        edits.save()
+
+    groups = [
+        ("category", t("A category for merchants without one, learned from the payments you've already sorted")),
+        ("merge", t("Merchants that look like the same one, to show under one name")),
+        ("consistent", t("Merchants whose payments ended up in several categories, to put in their main one")),
+    ]
+    for kind, caption in groups:
+        mine = [s for s in tidy if s.kind == kind]
+        if not mine:
+            continue
+        head = st.columns([10, 3], vertical_alignment="center")
+        head[0].html(f'<p class="kb-side-label" style="margin-top:1.2rem">{caption}</p>')
+        if len(mine) > 1:
+            head[1].button(tn(len(mine), "Apply {n}", "Apply all {n}"), key=f"all_{kind}", on_click=take, args=tuple(mine),
+                           width="stretch", icon=":material/done_all:")
+        for s in mine:
+            if kind == "category":
+                text = t("**{name}** to **{category}**: {payments}, {amount}.", name=s.names[0], category=s.target,
+                         payments=tn(s.payments, "{n} payment", "{n} payments"), amount=A.eur(s.amount))
+                if s.because:
+                    text += " " + t("Like {examples}.", examples=", ".join(s.because))
+            elif kind == "merge":
+                text = t("**{names}** as **{target}**: {payments}.", names=" · ".join(s.names), target=s.target,
+                         payments=tn(s.payments, "{n} payment", "{n} payments"))
+            else:
+                text = t("All payments to **{name}** in **{category}**, where most of them are. Now also in {others}.",
+                         name=s.names[0], category=s.target, others=", ".join(s.because))
+            row = st.columns([10, 1.6, 1.6], vertical_alignment="center", gap="small")
+            row[0].html(f'<p class="kb-alert">{bold(html.escape(text))}</p>')
+            row[1].button(t("Apply"), key=f"take_{s.id}", on_click=take, args=(s,), width="stretch", type="primary")
+            row[2].button(t("Ignore"), key=f"drop_{s.id}", on_click=drop, args=(s,), width="stretch")
 
 
 def anomalies_view() -> None:
@@ -1046,7 +1320,8 @@ has_previous = previous_period.start >= A.history_start(data)
 typical = A.typical_totals(data, period)
 history = A.balance_history(data, balances)
 cats = A.by_category(data, period, spending_order)
-fixed = A.recurring(data, today)
+recurring = A.recurring(data, today)
+fixed = A.fixed_costs(recurring, edits.fixed, edits.not_fixed, data, today)  # with your changes, additions, removals
 found = detect(data, period, today, history, cats)
 open_anomalies = [a for a in found if a.id not in edits.dismissed]
 fine = [a for a in found if a.id in edits.dismissed]

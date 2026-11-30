@@ -51,6 +51,16 @@ def category_colors(order: list[str], t: Tokens) -> dict[str, str]:
     return colors
 
 
+def colors_for(names: list[str], order: list[str], t: Tokens) -> dict[str, str]:
+    """Like category_colors, but a category past the first eight takes a colour no other one here uses."""
+    colors = {n: c for n, c in category_colors(order, t).items() if n in names}
+    spare = [c for c in t.categories if c not in colors.values()]
+    for n in names:
+        if n not in colors:
+            colors[n] = spare.pop(0) if spare else OTHER
+    return colors
+
+
 def _layout(fig: go.Figure, t: Tokens, height: int, **extra) -> go.Figure:
     settings = dict(
         height=height,
@@ -418,4 +428,107 @@ def savings_rate(per_month: pd.DataFrame, t: Tokens) -> go.Figure:
     _layout(fig, t, 260, bargap=0.3)
     fig.update_xaxes(showgrid=False, type="category", tickangle=0)
     fig.update_yaxes(tickformat=".0%", rangemode="tozero")
+    return fig
+
+
+def fixed_calendar(items: list, paydays: list, t: Tokens, order: list[str]) -> go.Figure:
+    """When in the month the monthly payments go out: a bar per day, the running total, and the paydays."""
+    from .analysis import due_day
+    colors = colors_for(sorted({r.category for r in items}), order, t)
+    days = list(range(1, 32))
+    fig = go.Figure()
+    by_category: dict[str, dict[int, list]] = {}
+    for r in items:
+        by_category.setdefault(r.category, {}).setdefault(due_day(r), []).append(r)
+    for name, per_day in sorted(by_category.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99):
+        amounts = [sum(r.typical for r in per_day.get(d, [])) for d in days]
+        who = ["<br>".join(f"{r.merchant}  {eur(r.typical)}" for r in per_day.get(d, [])) for d in days]
+        fig.add_trace(go.Bar(x=days, y=amounts, name=name, marker=dict(color=colors.get(name, OTHER), cornerradius=3),
+                             customdata=who, hovertemplate="<b>" + name + "</b><br>%{customdata}<extra></extra>"))
+    total = [sum(r.typical for r in items if due_day(r) <= d) for d in days]
+    fig.add_trace(go.Scatter(
+        x=days, y=total, mode="lines", line=dict(color=t.ink, width=2, shape="hv"), name=_t("Running total"),
+        customdata=[eur(v, 0) for v in total], hovertemplate=_t("By day {x}: %{customdata}").replace("{x}", "%{x}")
+        + "<extra></extra>",
+    ))
+    for day_of_month, label in paydays:
+        fig.add_vline(x=day_of_month, line=dict(color=t.income, width=2, dash="dot"))
+        fig.add_annotation(x=day_of_month, y=1, yref="paper", text=label, showarrow=False, yanchor="bottom",
+                           font=dict(color=t.income, size=12))
+    _layout(fig, t, 300, barmode="stack", bargap=0.25, showlegend=True, hovermode="closest",
+            legend=dict(orientation="h", x=0, y=-0.18, font=dict(color=t.ink_2)))
+    fig.update_layout(margin=dict(l=4, r=12, t=28, b=4))
+    fig.update_xaxes(showgrid=False, tickmode="array", tickvals=[1, 5, 10, 15, 20, 25, 31], range=[0.4, 31.6])
+    fig.update_yaxes(rangemode="tozero")
+    _euro_axis(fig)
+    return fig
+
+
+def fixed_history(history: pd.DataFrame, t: Tokens, order: list[str]) -> go.Figure:
+    """What the fixed costs came to each month, stacked by category, and their share of income as a line."""
+    names = [c for c in history.columns if c not in ("month", "income")]
+    names.sort(key=lambda c: order.index(c) if c in order else 99)
+    colors = colors_for(names, order, t)
+    x = [f"{month_name(m, short=True)}<br>’{m:%y}" for m in history["month"]]
+    fig = go.Figure()
+    for name in names:
+        fig.add_trace(go.Bar(x=x, y=history[name], name=name, marker=dict(color=colors.get(name, OTHER)),
+                             customdata=[eur(v) for v in history[name]],
+                             hovertemplate=name + ": %{customdata}<extra></extra>"))
+    fixed_total = history[names].sum(axis=1)
+    share = (fixed_total / history["income"].where(history["income"] > 0)).astype(float)
+    fig.add_trace(go.Scatter(
+        x=x, y=share, mode="lines+markers", yaxis="y2", name=_t("Share of income"),
+        line=dict(color=t.ink, width=2), marker=dict(size=6, color=t.ink),
+        customdata=[pct(v) if v == v else "–" for v in share],
+        hovertemplate=_t("Share of income: %{customdata}") + "<extra></extra>",
+    ))
+    _layout(fig, t, 320, barmode="stack", bargap=0.3, showlegend=True, hovermode="x unified",
+            legend=dict(orientation="h", x=0, y=-0.2, font=dict(color=t.ink_2)))
+    fig.update_xaxes(showgrid=False, type="category", tickangle=0)
+    _euro_axis(fig)  # both y axes, so the share's own axis is set after it
+    top = float(share.max()) if share.notna().any() else 0.5
+    fig.update_layout(yaxis2=dict(overlaying="y", side="right", showgrid=False, rangemode="tozero", tickformat=".0%",
+                                  ticksuffix="", dtick=0.1 if top < 0.8 else 0.25, tickfont=dict(color=t.muted, size=11)))
+    return fig
+
+
+def fixed_by_category(items: list, t: Tokens, order: list[str]) -> go.Figure:
+    """The yearly cost of the fixed payments per category, the payments inside on hover."""
+    colors = colors_for(sorted({r.category for r in items}), order, t)
+    totals: dict[str, float] = {}
+    inside: dict[str, list[str]] = {}
+    for r in sorted(items, key=lambda r: -r.yearly_cost):
+        totals[r.category] = totals.get(r.category, 0.0) + r.yearly_cost
+        inside.setdefault(r.category, []).append(f"{r.merchant}  {eur(r.yearly_cost, 0)}")
+    names = sorted(totals, key=totals.get)
+    fig = go.Figure(go.Bar(
+        x=[totals[n] for n in names], y=names, orientation="h",
+        marker=dict(color=[colors.get(n, OTHER) for n in names], cornerradius=4),
+        text=[f"{eur(totals[n], 0)}  ·  {eur(totals[n] / 12, 0)}/{_t('mo')}" for n in names], textposition="outside",
+        cliponaxis=False, textfont=dict(color=t.ink, size=12),
+        customdata=["<br>".join(inside[n][:8]) for n in names],
+        hovertemplate="<b>%{y}</b><br>%{customdata}<extra></extra>",
+    ))
+    _layout(fig, t, 38 * len(names) + 40, bargap=0.3)
+    fig.update_layout(margin=dict(l=4, r=150, t=8, b=4))
+    fig.update_xaxes(showgrid=True, showticklabels=False)
+    fig.update_yaxes(showgrid=False, linecolor="rgba(0,0,0,0)", tickfont=dict(color=t.ink_2, size=13))
+    return fig
+
+
+def price_history(charges: pd.DataFrame, t: Tokens) -> go.Figure:
+    """Every charge of one recurring payment, so a price change shows as a step."""
+    fig = go.Figure(go.Scatter(
+        x=charges["date"], y=charges["amount"], mode="lines+markers",
+        line=dict(color=t.spending, width=2, shape="hv"), marker=dict(size=7, color=t.spending, line=dict(color=t.page, width=1.5)),
+        customdata=[eur(v) for v in charges["amount"]],
+        hovertemplate="%{x|" + d3("day_year") + "}<br><b>%{customdata}</b><extra></extra>",
+    ))
+    _layout(fig, t, 220)
+    low, high = float(charges["amount"].min()), float(charges["amount"].max())
+    pad = max((high - low) * 0.25, high * 0.05, 1.0)
+    fig.update_yaxes(range=[max(0.0, low - pad), high + pad])
+    fig.update_xaxes(showgrid=False, tickformat=d3("month_year"))
+    _euro_axis(fig)
     return fig

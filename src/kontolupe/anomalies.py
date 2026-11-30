@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from .analysis import Period, eur, recurring, within
+from .analysis import Period, eur, payee, recurring, within
 from .i18n import day, day_number, pct, t, tn
 
 LABELS = {
@@ -228,7 +228,7 @@ def _from_recurring(data: pd.DataFrame, period: Period, today: date) -> list[Ano
                                    t(text, merchant=r.merchant, amount=eur(r.typical), cadence=t(r.cadence),
                                      since=day(r.dates[0], year=True), yearly=eur(r.yearly_cost, 0)), r.yearly_cost / 4))
             if not income and r.changed and period.start <= r.last_date <= period.end:
-                match = data[(data["merchant_key"] == r.key) & (data["date"].dt.date == r.last_date)]
+                match = data[(payee(data) == r.key) & (data["date"].dt.date == r.last_date)]
                 text = ("**{merchant}** now charges **{last}**, up from {usual}. That's {yearly} a year." if r.last > r.typical
                         else "**{merchant}** now charges **{last}**, down from {usual}. That's {yearly} a year.")
                 out.append(Anomaly(f"price:{r.key}:{r.last_date:%Y-%m-%d}", "price", r.last_date, r.merchant, -r.last,

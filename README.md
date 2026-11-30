@@ -3,6 +3,8 @@
 **See where your money goes, without handing your bank data to anyone.**
 
 [![Try the demo in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/)
+[![CI](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml/badge.svg)](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nicococo/kontolupe/badges/coverage.json)](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml)
 
 English · [**Deutsch ↓**](#auf-deutsch)
 
@@ -123,11 +125,11 @@ savings account can live in the same data folder.
 |---|---|
 | **Overview** | How did the month go? Spending and income in one sentence, the running result day by day, the cushion you need to stay above zero, and a few plain-language insights. |
 | **Spending** | Where did it go? Categories against a typical month, merchants inside each category, spending per day and its pace. |
-| **Fixed costs** | What's spoken for before you buy anything? Subscriptions and contracts found automatically, with price changes and payments that stopped. |
+| **Fixed costs** | What's spoken for before you buy anything? Subscriptions and contracts found automatically, with price changes and payments that stopped. Their share of your regular income, what's left after them, what to put aside each month for payments that come only a few times a year, when in the month they go out (next to your paydays), the next 30 days, what they actually cost month by month, a price history per contract, and your regular income. Edit them right in the table: correct a payment, delete a row to leave it out, add one your exports can't show, or add one from your payments that wasn't detected. |
 | **Long view** | How do months compare? Income and spending per month, the spread of months per year, your balance over time, a weekday heatmap. |
 | **FIRE** | How far is financial independence? Savings rate over the last 12 months, your FIRE number (and a lean one for essentials only), years to get there, what 100 € a month less spending changes, your biggest levers, and how many months your balance covers. |
 | **Anomalies** | What looks wrong? Unusual amounts, double charges, payments or salary that didn't arrive, new subscriptions, price changes, overdrafts, returned debits. Mark one as fine and it won't be flagged again. |
-| **Transactions** | Search everything, change a payment's category or a merchant's name right in the table. |
+| **Transactions** | Search everything, change a payment's category or a merchant's name right in the table. *Suggestions* offers one-click tidying: a category for uncategorised merchants, learned from the ones you've already sorted; merchants that are the same one under several names ("Lidl sagt Danke", "LIDL 4711"); and merchants whose payments ended up in several categories. |
 | **Import** | Add exports, preview them, map columns for other banks, remove files. |
 
 Every period works with every view: last month, this month, last or this week, the last 30 or 7 days,
@@ -268,7 +270,11 @@ Datenordner beschreiben.
 - **Übersicht**: Ausgaben und Einnahmen in einem Satz, das laufende Ergebnis Tag für Tag, der Puffer, den du
   am Monatsanfang brauchst, um nie ins Minus zu rutschen, und ein paar Hinweise in Klartext.
 - **Ausgaben**: Kategorien im Vergleich zu einem typischen Monat, Händler in jeder Kategorie, Ausgaben pro Tag.
-- **Fixkosten**: Abos und Verträge, automatisch gefunden, mit Preisänderungen und beendeten Zahlungen.
+- **Fixkosten**: Abos und Verträge, automatisch gefunden, mit Preisänderungen und beendeten Zahlungen; dazu ihr
+  Anteil am festen Einkommen, was danach übrig bleibt, die monatliche Rücklage für Zahlungen, die nur ein paarmal
+  im Jahr kommen, ein Kalender, wann im Monat abgebucht wird, die nächsten 30 Tage, der Verlauf über die Monate,
+  der Preisverlauf jedes Vertrags und deine festen Einnahmen. Direkt in der Tabelle korrigierst, entfernst und
+  ergänzt du Fixkosten, auch solche, die nicht in deinen Exporten stehen.
 - **Langzeit**: Monate im Vergleich, die Streuung pro Jahr, dein Kontostand über die Zeit, ein Wochenrhythmus.
 - **FIRE**: deine Sparquote der letzten 12 Monate, deine FIRE-Zahl (und eine Lean-FIRE-Zahl nur für das
   Nötigste), wie viele Jahre es noch dauert, was 100 € weniger Ausgaben im Monat bringen, deine größten Hebel
@@ -276,7 +282,9 @@ Datenordner beschreiben.
   als gespart, nicht als ausgegeben.
 - **Auffälligkeiten**: ungewöhnliche Beträge, doppelte Abbuchungen, ausgebliebene Zahlungen oder Gehälter,
   neue Abos, Preisänderungen, Überziehungen, Rücklastschriften.
-- **Buchungen**: alles durchsuchen, Kategorien und Händlernamen direkt in der Tabelle ändern.
+- **Buchungen**: alles durchsuchen, Kategorien und Händlernamen direkt in der Tabelle ändern. Unter
+  *Vorschläge* räumst du mit einem Klick auf: Kategorien für Händler ohne, gelernt aus dem, was du schon sortiert
+  hast; Händler, die unter mehreren Namen auftauchen; und Händler, deren Zahlungen in mehreren Kategorien liegen.
 - **Mehrere Konten**: wähle links eines, mehrere oder alle zusammen.
 
 ## Development
@@ -284,6 +292,7 @@ Datenordner beschreiben.
 ```sh
 uv sync
 uv run pytest                    # the test suite
+uv run pytest --cov              # with coverage, as CI runs it on Python 3.12 to 3.14
 uv run kontolupe --demo          # look at it
 uv run python -m kontolupe.demo examples   # write another made-up account's exports
 ```

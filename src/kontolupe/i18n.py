@@ -60,6 +60,11 @@ def category(name: str) -> str:
     return _TO_ENGLISH.get(name, name)
 
 
+def merchant(name: str) -> str:
+    """A merchant name from rules.toml ('Rent' -> 'Miete'). Only ever English to German: 'Kindergeld' stays."""
+    return CATEGORIES.get(name, name) if german() else name
+
+
 def stored(name: str) -> str:
     """A category as saved: always the English name for the built-in ones, so edits work in both languages."""
     return _TO_ENGLISH.get(name, name)

@@ -75,3 +75,21 @@ def test_anomalies_marked_as_fine_are_remembered(tmp_path: Path):
     assert loaded.dismissed == ["twice:abc-0"]
     loaded.set_dismissed("twice:abc-0", False)
     assert loaded.dismissed == []
+
+
+def test_changes_to_the_fixed_costs_table(tmp_path: Path):
+    edits = Edits(tmp_path / "edits.json")
+    edits.fixed["manual:old"] = {"name": "Old gym", "amount": 30.0, "cadence": "monthly", "category": "Leisure"}
+    idents = ["Landlord|Housing", "Streamer|Subscriptions", "manual:old"]
+    rhythms = {"monatlich": "monthly", "jährlich": "yearly"}  # as shown -> as stored
+    assert not edits.change_fixed(idents, {"added_rows": [{"name": "Half typed"}]}, rhythms, 25)  # not complete yet
+    assert edits.change_fixed(idents, {
+        "edited_rows": {"0": {"amount": 1100.0, "rhythm": "monatlich"}},
+        "added_rows": [{"name": " Cleaner ", "amount": 200.0, "rhythm": "monatlich"}],
+        "deleted_rows": [1, 2],
+    }, rhythms, 25)
+    assert edits.fixed["Landlord|Housing"] == {"amount": 1100.0, "cadence": "monthly"}
+    assert edits.not_fixed == ["Streamer|Subscriptions"]           # detected: left out, can come back
+    assert "manual:old" not in edits.fixed                         # yours: deleted
+    (cleaner,) = [e for i, e in edits.fixed.items() if i.startswith("manual:")]
+    assert cleaner == {"name": "Cleaner", "amount": 200.0, "cadence": "monthly", "category": "Uncategorised", "day": 25}

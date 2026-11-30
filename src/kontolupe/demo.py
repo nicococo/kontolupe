@@ -118,6 +118,8 @@ def demo_files(today: date | None = None, seed: int | None = None) -> dict[str, 
             add(date(y, m, gym_day), gym_name, "Mitgliedsbeitrag", -gym_fee)
         if car:
             add(date(y, m, insurance_day), "HUK-COBURG Versicherung", "Kfz-Versicherung", -insurance)
+        if m in (1, 4, 7, 10):  # the broadcasting fee, every quarter
+            add(date(y, m, 15), "Rundfunk ARD, ZDF, DRadio", "Rundfunkbeitrag", -55.08)
         if m == 2:
             add(date(y, m, 5), "Allianz Versicherungs-AG", "Hausratversicherung Jahresbeitrag", -round(rng.uniform(90, 180), 2))
         if m == tax_month:
