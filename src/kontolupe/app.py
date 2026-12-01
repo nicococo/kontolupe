@@ -215,10 +215,7 @@ inject_style(ink)
 directory = data_dir()
 ONLINE = directory is None
 banks = bank_layouts(directory)
-ONLINE_NOTE = t("In this online version, files you add and changes you make stay in this session's memory on the "
-                "server only. Nothing is written to disk, nothing is shared with other visitors, and it's all gone "
-                "when you close or reload the tab. To keep your data on your own computer, "
-                '<a href="https://github.com/nicococo/kontolupe" target="_blank">run Kontolupe there</a>.')
+FAQ = t("https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.md")  # the German one in German
 if ONLINE:  # per session, and not in st.cache_data, which every session shares
     session_files: dict[str, bytes] = st.session_state.setdefault("files", {})
     state = (language(), *((name, hash(content)) for name, content in session_files.items()))
@@ -1030,7 +1027,16 @@ def import_view() -> None:
                t("Files are read on the computer running Kontolupe and saved to <code>{folder}</code>. Nothing goes anywhere else.",
                  folder=html.escape(shown(directory)))), "")
     if ONLINE:
-        st.html(f'<p class="kb-file-facts">🔒 {ONLINE_NOTE}</p>')
+        st.html('<div class="kb-online">'
+                + bold(t("**This is the public online demo, not your computer.** It runs on Streamlit Community Cloud, "
+                         "on Snowflake's servers in the US. Files you add are read there and kept in this session's "
+                         "memory only: never written to disk, never shown to other visitors, gone when you close or "
+                         "reload the tab. Kontolupe stores and sends nothing, but it's still someone else's server."))
+                + "<br><br>"
+                + bold(t("**To look around, add a demo account below. For your real bank data, run Kontolupe on your "
+                         "own computer** with one command: <code>uvx kontolupe</code>. "
+                         '<a href="{faq}" target="_blank">How, and answers to the usual questions</a>.', faq=FAQ))
+                + "</div>")
     if demo_button("import_demo"):
         st.session_state["after_import"] = True
         st.rerun()
@@ -1309,7 +1315,8 @@ with st.sidebar:
                 files=tn(file_count, "{n} file", "{n} files"), span=span(data["date"].min().date(), data["date"].max().date()))
             + " " + (tn(uncategorised, "{n} still uncategorised.", "{n} still uncategorised.") + " " if uncategorised else "")
             + (t("Kept in this session's memory only, never on disk.") if ONLINE else
-               t("Kept in <code>{folder}</code>.", folder=html.escape(shown(directory)))) + "</p>")
+               t("Kept in <code>{folder}</code>.", folder=html.escape(shown(directory))))
+            + f' <a href="{FAQ}" target="_blank">FAQ</a></p>')
     language_switch()
 
 current = A.within(data, period)

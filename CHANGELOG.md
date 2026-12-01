@@ -6,8 +6,16 @@ All notable changes to Kontolupe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Added
 
+- **On PyPI**: `uvx kontolupe` starts it, no clone needed; `uv tool install kontolupe` or `pip install kontolupe`
+  installs it. A tag publishes a release to PyPI and GitHub from GitHub Actions.
+- **FAQ** in [English](docs/FAQ.md) and [German](docs/FAQ.de.md): privacy, the online demo, installing, bank
+  exports, categories and how the figures are calculated. Linked from the sidebar.
+- The online version says plainly on the Import page where it runs (Streamlit Community Cloud, US servers),
+  what happens to files you add, and how to run Kontolupe on your own computer instead.
 - **Bank layouts as templates** in `banks.toml`: ING, Sparkasse (CSV-CAMT V2 and CSV-MT940, also LBBW/BW-Bank),
   Volksbank/Raiffeisenbank/Sparda/PSD/GLS, Deutsche Bank/Postbank/norisbank, Commerzbank, N26, C24 and Vivid,
   next to DKB; comdirect and Revolut from published descriptions, not yet tested with a real export. A
@@ -27,7 +35,6 @@ All notable changes to Kontolupe are listed here. The format follows
 - **Suggestions** on the Transactions page: a category for uncategorised merchants learned from the ones you've
   sorted, merchants to merge under one name, and merchants to put in their main category. One click to apply or
   ignore, or a whole group at once.
-
 - Continuous integration on GitHub Actions (Python 3.12 to 3.14) with a test coverage badge; tests for the
   command line.
 
@@ -85,5 +92,6 @@ The first public release.
 - `--data FOLDER` chooses the data folder, `--port` the port, and `--lan` opens it to other devices on your
   network and shows the address to use.
 
-[Unreleased]: https://github.com/nicococo/kontolupe/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/nicococo/kontolupe/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/nicococo/kontolupe/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/nicococo/kontolupe/releases/tag/v0.1.0

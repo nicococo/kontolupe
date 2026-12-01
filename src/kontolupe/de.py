@@ -508,14 +508,22 @@ DE: dict[str, str] = {
     "Ignore": "Ignorieren",
 
     # --- import
-    "In this online version, files you add and changes you make stay in this session's memory on the server only. "
-    "Nothing is written to disk, nothing is shared with other visitors, and it's all gone when you close or reload "
-    'the tab. To keep your data on your own computer, <a href="https://github.com/nicococo/kontolupe" '
-    'target="_blank">run Kontolupe there</a>.':
-        "In dieser Online-Version bleiben deine Dateien und Änderungen nur im Speicher dieser Sitzung auf dem Server. "
-        "Nichts wird auf die Festplatte geschrieben, nichts mit anderen Besuchern geteilt, und alles ist weg, sobald "
-        "du den Tab schließt oder neu lädst. Damit deine Daten auf deinem eigenen Computer bleiben, "
-        '<a href="https://github.com/nicococo/kontolupe" target="_blank">starte Kontolupe dort</a>.',
+    "https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.md":
+        "https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.de.md",
+    "**This is the public online demo, not your computer.** It runs on Streamlit Community Cloud, on Snowflake's "
+    "servers in the US. Files you add are read there and kept in this session's memory only: never written to disk, "
+    "never shown to other visitors, gone when you close or reload the tab. Kontolupe stores and sends nothing, but "
+    "it's still someone else's server.":
+        "**Das ist die öffentliche Online-Demo, nicht dein Computer.** Sie läuft auf Streamlit Community Cloud, auf "
+        "Servern von Snowflake in den USA. Dateien, die du hinzufügst, werden dort gelesen und nur im Speicher dieser "
+        "Sitzung gehalten: nie auf die Festplatte geschrieben, nie anderen Besuchern gezeigt, weg, sobald du den Tab "
+        "schließt oder neu lädst. Kontolupe speichert und verschickt nichts, aber es bleibt ein fremder Server.",
+    "**To look around, add a demo account below. For your real bank data, run Kontolupe on your own computer** "
+    'with one command: <code>uvx kontolupe</code>. <a href="{faq}" target="_blank">How, and answers to the usual '
+    "questions</a>.":
+        "**Zum Umschauen leg unten ein Demo-Konto an. Für deine echten Bankdaten starte Kontolupe auf deinem eigenen "
+        'Computer**, mit einem Befehl: <code>uvx kontolupe</code>. <a href="{faq}" target="_blank">Wie das geht, und '
+        "Antworten auf die üblichen Fragen</a>.",
     "Add your bank exports": "Füge deine Bankexporte hinzu",
     "Welcome to Kontolupe": "Willkommen bei Kontolupe",
     "Drop the CSV files from your online banking here.": "Zieh die CSV-Dateien aus deinem Onlinebanking hierher.",

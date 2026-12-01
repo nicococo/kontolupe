@@ -3,10 +3,11 @@
 **The open-source replacement for Finanzguru's analysis. No bank login, no cloud, no contracts to sell you.**
 
 [![Try the demo in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/)
+[![PyPI](https://img.shields.io/pypi/v/kontolupe)](https://pypi.org/project/kontolupe/)
 [![CI](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml/badge.svg)](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nicococo/kontolupe/badges/coverage.json)](https://github.com/nicococo/kontolupe/actions/workflows/ci.yml)
 
-English · [**Deutsch ↓**](#auf-deutsch)
+English · [**Deutsch ↓**](#auf-deutsch) · [**FAQ**](https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.md)
 
 Finanzguru wants your bank login, keeps your transactions on its servers and earns its money selling you
 contracts. Kontolupe (German for *account magnifier*) does the part you actually came for: where your money
@@ -14,8 +15,8 @@ goes, what's spoken for every month, what looks wrong, and how far financial ind
 the CSV exports your bank already gives you, runs on your own computer, and nothing leaves it.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img alt="The overview: last month's spending and income in one sentence, the running result through the month, and the key figures" src="docs/screenshots/overview-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nicococo/kontolupe/main/docs/screenshots/overview-dark.png">
+  <img alt="The overview: last month's spending and income in one sentence, the running result through the month, and the key figures" src="https://raw.githubusercontent.com/nicococo/kontolupe/main/docs/screenshots/overview-light.png">
 </picture>
 
 ## Why not just use Finanzguru?
@@ -41,7 +42,7 @@ analyses your money but doesn't switch your contracts for you.
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a small Python tool manager.
 
 ```sh
-uvx --from git+https://github.com/nicococo/kontolupe kontolupe --demo
+uvx kontolupe --demo
 ```
 
 This starts Kontolupe with **made-up data** for an invented household and opens it at
@@ -53,22 +54,19 @@ There's also an [online version](https://kontolupe.streamlit.app/) on Streamlit 
 same button.
 Files you add there stay only in your session's memory on the server: nothing is written to disk, other
 visitors can't see them, and they're gone when you close or reload the tab. Still, that's someone else's
-server, so for your real bank data, run Kontolupe on your own computer.
+server (Snowflake's, in the US), so for your real bank data, run Kontolupe on your own computer. The
+[FAQ](https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.md#the-online-demo) has the details.
 
 ## Use it with your own data
 
 ```sh
-git clone https://github.com/nicococo/kontolupe
-cd kontolupe
-uv run kontolupe
+uvx kontolupe --data ~/Documents/Finanzen
 ```
 
 The first start opens the **Import** page. Drop the CSV export from your online banking there, check the
-preview, and add it. Kontolupe keeps the files in `./data` (or any folder you name with `--data`):
-
-```sh
-uv run kontolupe --data ~/Documents/Finanzen
-```
+preview, and add it. Kontolupe keeps the files in the folder you named (without `--data`, in `./data` wherever
+you start it). To install it for good, `uv tool install kontolupe` and then just `kontolupe --data …`;
+`pip install kontolupe` works too. `uvx kontolupe@latest` or `uv tool upgrade kontolupe` updates it.
 
 Add a new export whenever you like: overlapping exports are fine, duplicates are recognised.
 
@@ -98,7 +96,7 @@ These exports are read directly; the Import page tells you where each bank hides
 **Any other bank**: drop the CSV on the Import page and say once which column is the date, the amount, the
 counterparty and the purpose. Kontolupe saves it as a *Kontolupe CSV* (below), which it always reads.
 
-**Add a bank yourself**: each layout is a short entry in [`banks.toml`](src/kontolupe/banks.toml): which
+**Add a bank yourself**: each layout is a short entry in [`banks.toml`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/banks.toml): which
 columns identify it, which column holds the date, amount and counterparty, and where the IBAN and balance are.
 Put a `banks.toml` with your own entries in your data folder and Kontolupe tries them first. Pull requests that
 add a layout to the built-in file are very welcome; a few made-up rows in the bank's shape for the tests help.
@@ -159,25 +157,25 @@ the period in the sidebar.
 
 <table>
   <tr>
-    <td><img alt="Spending by category and merchant" src="docs/screenshots/spending.png"></td>
-    <td><img alt="Anomalies: payments that don't fit your history" src="docs/screenshots/anomalies.png"></td>
+    <td><img alt="Spending by category and merchant" src="https://raw.githubusercontent.com/nicococo/kontolupe/main/docs/screenshots/spending.png"></td>
+    <td><img alt="Anomalies: payments that don't fit your history" src="https://raw.githubusercontent.com/nicococo/kontolupe/main/docs/screenshots/anomalies.png"></td>
   </tr>
   <tr>
-    <td><img alt="Fixed costs found automatically" src="docs/screenshots/fixed-costs.png"></td>
-    <td><img alt="The spread of monthly spending per year" src="docs/screenshots/long-view.png"></td>
+    <td><img alt="Fixed costs found automatically" src="https://raw.githubusercontent.com/nicococo/kontolupe/main/docs/screenshots/fixed-costs.png"></td>
+    <td><img alt="The spread of monthly spending per year" src="https://raw.githubusercontent.com/nicococo/kontolupe/main/docs/screenshots/long-view.png"></td>
   </tr>
 </table>
 
 ## Categories
 
 Payments are sorted by rules: regular expressions matched against the counterparty and purpose, first match
-wins. The defaults in [`rules.toml`](src/kontolupe/rules.toml) know common German supermarkets, fuel
+wins. The defaults in [`rules.toml`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/rules.toml) know common German supermarkets, fuel
 stations, streaming services, insurers and so on.
 
 - **Quick fixes in the app**: in *Transactions*, change a payment's category, or a merchant's category or
   name for every payment at once. You can add your own categories there too. These edits are saved to
   `edits.json` in your data folder; delete it to undo them all.
-- **Your own rules**: copy [`rules.toml`](src/kontolupe/rules.toml) into your data folder and edit it.
+- **Your own rules**: copy [`rules.toml`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/rules.toml) into your data folder and edit it.
   Kontolupe then uses yours instead and picks up changes as soon as you save.
 
 ## Your data folder
@@ -219,12 +217,17 @@ The `balance` line is optional: with it, Kontolupe can draw your balance over ti
 - The Import page "uploads" from your browser to the Kontolupe process, which runs on the same machine or
   one you chose.
 
+More questions, from bank exports to how the FIRE number is calculated: see the [FAQ](https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.md).
+
 ## Auf Deutsch
 
 **Die Open-Source-Alternative zur Finanzguru-Analyse. Ohne Bank-Login, ohne Cloud, ohne Verträge, die dir
 jemand verkaufen will.**
 
 [![Demo auf Deutsch ausprobieren](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kontolupe.streamlit.app/?lang=de)
+
+[**Häufige Fragen**](https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.de.md): Datenschutz, Online-Demo, Installation, Banken, Kategorien und wie die Zahlen
+berechnet werden.
 
 Kontolupe macht aus den CSV-Exporten deines Onlinebankings eine klare Übersicht deiner Finanzen: was reinkam,
 was rausging, wohin es ging, was jeden Monat fest verplant ist und was auffällt. Es läuft auf deinem eigenen
@@ -244,22 +247,22 @@ Mit [uv](https://docs.astral.sh/uv/getting-started/installation/) startet ein Be
 erfundenen Daten unter <http://localhost:8501>:
 
 ```sh
-uvx --from git+https://github.com/nicococo/kontolupe kontolupe --demo
+uvx kontolupe --demo
 ```
 
 Oder [online auf Streamlit Community Cloud](https://kontolupe.streamlit.app/?lang=de): Dort bleiben
 hochgeladene Dateien nur im Speicher deiner Sitzung, nichts wird auf die Festplatte geschrieben, andere sehen
-nichts davon, und alles ist weg, sobald du den Tab schließt. Es ist trotzdem ein fremder Server, also nimm für
-deine echten Umsätze lieber die lokale Version.
+nichts davon, und alles ist weg, sobald du den Tab schließt. Es ist trotzdem ein fremder Server (von Snowflake, in den
+USA), also nimm für deine echten Umsätze lieber die lokale Version.
 
 ### Mit deinen eigenen Daten
 
 ```sh
-git clone https://github.com/nicococo/kontolupe
-cd kontolupe
-uv run kontolupe                          # liest ./data
-uv run kontolupe --data ~/Dokumente/Finanzen
+uvx kontolupe --data ~/Dokumente/Finanzen
 ```
+
+Dauerhaft installieren: `uv tool install kontolupe`, danach reicht `kontolupe --data …`. Auch
+`pip install kontolupe` geht.
 
 Beim ersten Start öffnet sich die Import-Seite. Zieh deinen CSV-Export hinein, prüf die Vorschau und füg ihn
 hinzu. Überlappende Exporte sind kein Problem, doppelte Buchungen werden erkannt.
@@ -295,6 +298,7 @@ Datenordner beschreiben.
 ## Development
 
 ```sh
+git clone https://github.com/nicococo/kontolupe && cd kontolupe
 uv sync
 uv run pytest                    # the test suite
 uv run pytest --cov              # with coverage, as CI runs it on Python 3.12 to 3.14
@@ -302,12 +306,12 @@ uv run kontolupe --demo          # look at it
 uv run python -m kontolupe.demo examples   # write another made-up account's exports
 ```
 
-The code is small and plain: [`parse.py`](src/kontolupe/parse.py) reads exports in the layouts of
-[`banks.toml`](src/kontolupe/banks.toml), [`categorize.py`](src/kontolupe/categorize.py) applies rules, [`edits.py`](src/kontolupe/edits.py) layers your
-edits on top, [`analysis.py`](src/kontolupe/analysis.py) and [`anomalies.py`](src/kontolupe/anomalies.py) do the
-maths, [`charts.py`](src/kontolupe/charts.py) draws with Plotly, and [`app.py`](src/kontolupe/app.py) is the
-Streamlit app. Text is written in English in the code and translated in [`de.py`](src/kontolupe/de.py) through
-[`i18n.py`](src/kontolupe/i18n.py); a test fails when a German translation is missing. Built with [Streamlit](https://streamlit.io), [pandas](https://pandas.pydata.org) and
+The code is small and plain: [`parse.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/parse.py) reads exports in the layouts of
+[`banks.toml`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/banks.toml), [`categorize.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/categorize.py) applies rules, [`edits.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/edits.py) layers your
+edits on top, [`analysis.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/analysis.py) and [`anomalies.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/anomalies.py) do the
+maths, [`charts.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/charts.py) draws with Plotly, and [`app.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/app.py) is the
+Streamlit app. Text is written in English in the code and translated in [`de.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/de.py) through
+[`i18n.py`](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/i18n.py); a test fails when a German translation is missing. Built with [Streamlit](https://streamlit.io), [pandas](https://pandas.pydata.org) and
 [Plotly](https://plotly.com/python/).
 
 ### Roadmap
@@ -318,9 +322,9 @@ Streamlit app. Text is written in English in the code and translated in [`de.py`
 
 ## Changelog
 
-What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+What changed in each release is in [CHANGELOG.md](https://github.com/nicococo/kontolupe/blob/main/CHANGELOG.md).
 
 ## License
 
 MIT for the code. The bundled Schibsted Grotesk typeface is under the
-[SIL Open Font License](src/kontolupe/static/OFL.txt).
+[SIL Open Font License](https://github.com/nicococo/kontolupe/blob/main/src/kontolupe/static/OFL.txt).

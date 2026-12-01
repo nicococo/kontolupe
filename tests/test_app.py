@@ -58,3 +58,13 @@ def test_every_page_runs(lang, monkeypatch):
     assert not at.exception, at.exception
     assert len(at.session_state["edits"].fixed) == before + 1
     assert not i18n.MISSING
+
+
+@pytest.mark.parametrize("lang, words", [("en", "public online demo"), ("de", "öffentliche Online-Demo")])
+def test_online_import_page_says_where_it_runs(lang, words, monkeypatch):
+    monkeypatch.delenv("KONTOLUPE_DATA", raising=False)
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.query_params["lang"] = lang
+    at.run()  # without data, the app opens on the Import page
+    shown = " ".join(str(h.proto.body) for h in at.get("html"))
+    assert words in shown and "uvx kontolupe" in shown and "FAQ" in shown

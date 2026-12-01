@@ -1,19 +1,27 @@
 [project]
 name = "kontolupe"
-version = "0.1.0"
+version = "0.2.0"
 description = "The open-source replacement for Finanzguru's analysis: spending, fixed costs, anomalies and FIRE from your bank's CSV exports, on your own computer."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "nicococo" }]
 requires-python = ">=3.12"
-keywords = ["personal-finance", "budgeting", "dkb", "csv", "streamlit", "privacy"]
+keywords = ["personal-finance", "budgeting", "banking", "csv", "fire", "finanzen", "dkb", "sparkasse", "ing",
+            "streamlit", "privacy", "local-first"]
 classifiers = [
+    "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Intended Audience :: End Users/Desktop",
     "Natural Language :: English",
+    "Natural Language :: German",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Office/Business :: Financial",
+    "Topic :: Office/Business :: Financial :: Accounting",
 ]
 dependencies = [
     "pandas>=3.1.1",
@@ -25,7 +33,11 @@ dependencies = [
 kontolupe = "kontolupe.cli:main"
 
 [project.urls]
-Repository = "https://github.com/nicococo/kontolupe"
+Homepage = "https://github.com/nicococo/kontolupe"
+Demo = "https://kontolupe.streamlit.app/"
+FAQ = "https://github.com/nicococo/kontolupe/blob/main/docs/FAQ.md"
+Issues = "https://github.com/nicococo/kontolupe/issues"
+Changelog = "https://github.com/nicococo/kontolupe/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.12.18,<0.13.0"]
